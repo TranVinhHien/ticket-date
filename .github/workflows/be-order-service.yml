@@ -1,0 +1,26 @@
+name: CI/CD - order-service
+
+on:
+  push:
+    branches: [main, staging, dev]
+    paths:
+      - "be/order-service/**"
+      - "be/common/**"
+      - ".github/workflows/be-order-service.yml"
+      - ".github/workflows/_be-service-cicd.yml"
+  pull_request:
+    branches: [main, staging, dev]
+    paths:
+      - "be/order-service/**"
+      - "be/common/**"
+      - ".github/workflows/be-order-service.yml"
+      - ".github/workflows/_be-service-cicd.yml"
+  workflow_dispatch:
+
+jobs:
+  cicd:
+    uses: ./.github/workflows/_be-service-cicd.yml
+    with:
+      service: order-service
+      image_name: ticket-date-order-service
+    secrets: inherit
