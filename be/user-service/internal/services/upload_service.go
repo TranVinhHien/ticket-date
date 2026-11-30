@@ -15,8 +15,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
+type s3PutObjectClient interface {
+	PutObject(ctx context.Context, params *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error)
+}
+
 type UploadService struct {
-	s3Client   *s3.Client
+	s3Client   s3PutObjectClient
 	bucketName string
 	region     string
 }
@@ -44,6 +48,9 @@ func NewUploadService() (*UploadService, error) {
 }
 
 func (s *UploadService) UploadImage(ctx context.Context, input dto.UploadImageInput) (*dto.UploadImageResponse, error) {
+	if s.s3Client == nil {
+		return nil, fmt.Errorf("s3 client is not initialized")
+	}
 	file := input.File
 	objectKey := input.ObjectKey
 	// 1. Detect content type by reading the first 512 bytes
