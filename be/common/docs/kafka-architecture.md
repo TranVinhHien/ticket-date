@@ -157,11 +157,11 @@ docker run -d --name ticket-date-kafka -p 9092:9092 \
     pending_orders:
       enabled: true
       interval: "1m"
-      batch: 100
+      batch: 1000
     outbox_relay:
       enabled: true
       interval: "2s"
-      batch: 100
+      batch: 1000
   ```
 - **inventory-service**:
   ```yaml
