@@ -29,10 +29,13 @@
           "/api/v1/venues/*",
           "/api/v1/events/*",
           "/api/v1/inventories/stock/*",
-          "/api/v1/orders/*"
+          "/api/v1/orders/*",
+          "/api/v1/payment-providers/active",
+          "/api/v1/payments/*"
         ],
         "POST": [
           "/api/v1/orders",
+          "/api/v1/payments",
           "/api/v1/upload"
         ],
         "PUT": [

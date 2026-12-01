@@ -1,0 +1,24 @@
+meta {
+  name: Update Payment Provider
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{payment_direct_url}}/api/v1/payment-providers/{{payment_provider_id}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "code": "VNPAY",
+    "name": "VNPay QR",
+    "is_active": true
+  }
+}

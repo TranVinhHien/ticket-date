@@ -1,0 +1,21 @@
+meta {
+  name: List My Payment Transactions
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{payment_direct_url}}/api/v1/payments?page=1&limit=10
+  body: none
+  auth: none
+}
+
+params:query {
+  page: 1
+  limit: 10
+}
+
+headers {
+  Authorization: Bearer {{token}}
+  X-User-Id: 907ba64c-43a2-46e5-a774-4f0f8569e96f
+}

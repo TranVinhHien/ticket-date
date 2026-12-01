@@ -1,0 +1,16 @@
+meta {
+  name: Get Payment Transaction by Order ID
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{payment_direct_url}}/api/v1/payments/order/{{order_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+  X-User-Id: 907ba64c-43a2-46e5-a774-4f0f8569e96f
+}

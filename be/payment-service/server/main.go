@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	commonKafka "github.com/TranVinhHien/ticket-date/be/common/kafka"
+	_ "github.com/TranVinhHien/ticket-date/be/payment-service/docs"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/config"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/cron"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/database"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/database/migrations"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/handlers"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/repository"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/router"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/services"
+	"github.com/rs/zerolog"
+)
+
+var confPath = flag.String("config", "", "Path to payment service config yaml file")
+
+// @title Payment Service API
+// @version 1.0
+// @description Payment Service API for ticket date system.
+// @termsOfService http://swagger.io/terms/
+
+// @contact.name API Support
+// @contact.url http://www.swagger.io/support
+// @contact.email support@swagger.io
+
+// @license.name Apache 2.0
+// @license.url http://www.apache.org/licenses/LICENSE-2.0.html
+
+// @host localhost:8084
+// @BasePath /api
+func main() {
+	flag.Parse()
+	targetConfig := config.ResolveConfigFile(*confPath)
+	conf, err := config.LoadConfig(targetConfig)
+	if err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	config.App = *conf
+
+	// Connect to database (pgxpool)
+	database.Connect()
+	defer database.Close()
+
+	// Connect to Redis
+	database.ConnectRedis()
+	defer database.CloseRedis()
+
+	pool := database.GetPool()
+	err = database.Migrate(pool, migrations.FS, ".")
+	if err != nil {
+		log.Fatalf("Failed to migrate database: %v", err)
+	}
+	fmt.Println("Database migrated successfully")
+
+	// Initialize repositories
+	paymentRepo := repository.NewPaymentRepository(pool)
+
+	// Initialize services
+	providerService := services.NewPaymentProviderService(paymentRepo)
+	transactionService := services.NewPaymentTransactionService(paymentRepo)
+
+	// Initialize Kafka producer if brokers are configured
+	var kafkaProducer commonKafka.Producer
+	if len(config.App.Kafka.Brokers) > 0 {
+		zlog := zerolog.New(os.Stdout).With().Timestamp().Str("service", config.App.App.Name).Logger()
+		kafkaProducer, err = commonKafka.NewProducer(commonKafka.ProducerConfig{
+			Brokers:            config.App.Kafka.Brokers,
+			ClientID:           config.App.Kafka.ClientID,
+			Compression:        config.App.Kafka.Compression,
+			BatchMaxBytes:      config.App.Kafka.BatchMaxBytes,
+			LingerMs:           config.App.Kafka.LingerMs,
+			MaxBufferedRecords: config.App.Kafka.MaxBufferedRecords,
+			AllowAutoTopic:     config.App.Kafka.AllowAutoTopic,
+		}, zlog)
+		if err != nil {
+			log.Printf("Warning: failed to initialize Kafka producer: %v", err)
+		} else {
+			defer func() {
+				closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = kafkaProducer.Close(closeCtx)
+			}()
+		}
+	}
+
+	// Initialize and start cron jobs
+	if config.App.Cron.Enabled {
+		cronManager, err := cron.NewConfiguredManager(
+			config.App.Cron,
+			paymentRepo,
+			kafkaProducer,
+		)
+		if err != nil {
+			log.Fatalf("Failed to initialize cron manager: %v", err)
+		}
+		cronCtx, cancelCron := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancelCron()
+		cronManager.Start(cronCtx)
+		defer cronManager.Stop()
+	}
+
+	// Initialize handlers
+	providerHandler := handlers.NewPaymentProviderHandler(providerService)
+	transactionHandler := handlers.NewPaymentTransactionHandler(transactionService)
+
+	// Setup Router
+	r := router.SetupRouter(providerHandler, transactionHandler)
+
+	// Start server
+	address := fmt.Sprintf(":%d", config.App.HttpServer.Port)
+	log.Printf("Server starting on %s", address)
+	if err := r.Run(address); err != nil {
+		log.Fatalf("Server stopped: %v", err)
+	}
+}

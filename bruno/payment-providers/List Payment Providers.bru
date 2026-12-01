@@ -1,0 +1,20 @@
+meta {
+  name: List Payment Providers
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{payment_direct_url}}/api/v1/payment-providers?page=1&limit=10
+  body: none
+  auth: none
+}
+
+params:query {
+  page: 1
+  limit: 10
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}

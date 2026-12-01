@@ -1,0 +1,15 @@
+meta {
+  name: Get Payment Provider by ID
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{payment_direct_url}}/api/v1/payment-providers/{{payment_provider_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}

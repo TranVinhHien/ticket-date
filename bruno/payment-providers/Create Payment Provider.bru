@@ -1,0 +1,32 @@
+meta {
+  name: Create Payment Provider
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{payment_direct_url}}/api/v1/payment-providers
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "code": "VNPAY",
+    "name": "VNPay",
+    "is_active": true
+  }
+}
+
+script:post-response {
+  const body = res.getBody();
+  if (body && body.data && body.data.id) {
+    bru.setVar("payment_provider_id", body.data.id);
+    console.log("Saved payment_provider_id:", body.data.id);
+  }
+}

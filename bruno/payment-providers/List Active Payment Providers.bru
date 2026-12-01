@@ -1,0 +1,15 @@
+meta {
+  name: List Active Payment Providers
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{payment_direct_url}}/api/v1/payment-providers/active
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}

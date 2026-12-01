@@ -1,0 +1,26 @@
+name: CI/CD - payment-service
+
+on:
+  push:
+    branches: [main, staging, dev]
+    paths:
+      - "be/payment-service/**"
+      - "be/common/**"
+      - ".github/workflows/be-payment-service.yml"
+      - ".github/workflows/_be-service-cicd.yml"
+  pull_request:
+    branches: [main, staging, dev]
+    paths:
+      - "be/payment-service/**"
+      - "be/common/**"
+      - ".github/workflows/be-payment-service.yml"
+      - ".github/workflows/_be-service-cicd.yml"
+  workflow_dispatch:
+
+jobs:
+  cicd:
+    uses: ./.github/workflows/_be-service-cicd.yml
+    with:
+      service: payment-service
+      image_name: ticket-date-payment-service
+    secrets: inherit

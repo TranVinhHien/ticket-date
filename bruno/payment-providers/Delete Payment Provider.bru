@@ -1,0 +1,15 @@
+meta {
+  name: Delete Payment Provider
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{payment_direct_url}}/api/v1/payment-providers/{{payment_provider_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}

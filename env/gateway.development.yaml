@@ -77,3 +77,12 @@ gateway:
       target: "http://order-service:8083"
       auth_required: true
 
+    # Payment Service
+    - prefix: "/api/v1/payment-providers"
+      target: "http://payment-service:8084"
+      auth_required: true
+
+    - prefix: "/api/v1/payments"
+      target: "http://payment-service:8084"
+      auth_required: true
+

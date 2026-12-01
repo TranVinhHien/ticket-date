@@ -1,0 +1,35 @@
+meta {
+  name: Create Payment Transaction
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{payment_direct_url}}/api/v1/payments
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+  Content-Type: application/json
+  X-User-Id: 907ba64c-43a2-46e5-a774-4f0f8569e96f
+}
+
+body:json {
+  {
+    "order_id": "{{order_id}}",
+    "provider_id": "{{payment_provider_id}}",
+    "amount": 500000,
+    "currency": "VND",
+    "idempotency_key": "pay-{{order_id}}"
+  }
+}
+
+script:post-response {
+  const body = res.getBody();
+  if (body && body.data && body.data.id) {
+    bru.setVar("payment_transaction_id", body.data.id);
+    console.log("Saved payment_transaction_id:", body.data.id);
+  }
+}
