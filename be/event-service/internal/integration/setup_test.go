@@ -85,6 +85,11 @@ func TestMain(m *testing.M) {
 		return
 	}
 
+	if err = seedTestData(testDB); err != nil {
+		fmt.Fprintf(os.Stderr, "seed postgres: %v\n", err)
+		return
+	}
+
 	config.App.Token.Secret = "integration-secret"
 
 	organizerRepo := repository.NewOrganizerRepository(testDB)

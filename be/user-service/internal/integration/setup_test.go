@@ -62,6 +62,10 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "migrate postgres: %v\n", err)
 		return
 	}
+	if err = seedTestData(testDB); err != nil {
+		fmt.Fprintf(os.Stderr, "seed postgres: %v\n", err)
+		return
+	}
 	config.App.Token.Secret = "integration-secret"
 	config.App.Token.AccessTokenExpirationTime = 3600
 	config.App.Token.RefreshTokenExpirationTime = 3600
