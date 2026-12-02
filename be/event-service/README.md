@@ -23,7 +23,7 @@ Environment variables:
 
 ### 2. Run Database Migrations & Server
 ```bash
-go run ./cmd/server
+go run ./server
 ```
 
 ### 3. Run Tests

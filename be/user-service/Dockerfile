@@ -14,7 +14,7 @@ COPY common/ ./common/
 COPY user-service/ ./user-service/
 
 WORKDIR /src/user-service
-RUN CGO_ENABLED=0 GOOS=linux go build -tags=nomsgpack -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -tags=nomsgpack -trimpath -ldflags="-s -w" -o /out/server ./server
 
 FROM alpine:3.22
 

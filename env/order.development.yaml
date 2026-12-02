@@ -14,7 +14,7 @@ http_server:
 grpc_client:
   event_host: 172.26.127.95
   event_port: 50051
-  inventory_host: 172.26.127.95
+  inventory_host: localhost
   inventory_port: 50052
 token:
   secret: "change-me-to-a-long-random-secret"
@@ -68,3 +68,9 @@ cron:
     enabled: true
     interval: "2s"
     batch: 1000
+order:
+  default_currency: "VND"
+  order_validity: "15m"
+  idempotency_ttl: "24h"
+  compensate_ttl: "5s"
+  max_idempotency_key_len: 64

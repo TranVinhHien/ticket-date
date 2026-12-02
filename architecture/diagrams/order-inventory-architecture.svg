@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1340 845" width="1340" height="845" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <marker id="arrow-solid" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d4d4d8"/>
+    </marker>
+    <marker id="arrow-dashed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#a1a1aa"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="1340" height="845" rx="12" fill="#18181b" stroke="#27272a" stroke-width="1.5"/>
+
+  <!-- Lifelines -->
+  <g stroke="#3f3f46" stroke-width="1.2" stroke-dasharray="4,4">
+    <line x1="75" y1="68" x2="75" y2="825"/>
+    <line x1="240" y1="68" x2="240" y2="825"/>
+    <line x1="435" y1="68" x2="435" y2="825"/>
+    <line x1="630" y1="68" x2="630" y2="825"/>
+    <line x1="835" y1="68" x2="835" y2="825"/>
+    <line x1="1045" y1="68" x2="1045" y2="825"/>
+    <line x1="1235" y1="68" x2="1235" y2="825"/>
+  </g>
+
+  <!-- User actor -->
+  <circle cx="75" cy="30" r="10" fill="none" stroke="#a1a1aa" stroke-width="1.5"/>
+  <circle cx="75" cy="27" r="3.5" fill="none" stroke="#a1a1aa" stroke-width="1.5"/>
+  <path d="M 68 37 C 69 33, 81 33, 82 37" fill="none" stroke="#a1a1aa" stroke-width="1.5"/>
+  <text x="75" y="57" text-anchor="middle" fill="#e4e4e7" font-size="12" font-weight="600">User</text>
+
+  <!-- Participants -->
+  <g font-size="12" font-weight="600" text-anchor="middle">
+    <rect x="175" y="24" width="130" height="36" rx="6" fill="#27272a" stroke="#3f3f46"/>
+    <text x="240" y="46" fill="#f4f4f5">order-service</text>
+
+    <rect x="370" y="24" width="130" height="36" rx="6" fill="#27272a" stroke="#3f3f46"/>
+    <text x="435" y="46" fill="#f4f4f5">PostgreSQL (order)</text>
+
+    <rect x="555" y="24" width="150" height="36" rx="6" fill="#27272a" stroke="#3f3f46"/>
+    <text x="630" y="46" fill="#f4f4f5">event-service (gRPC)</text>
+
+    <rect x="765" y="24" width="140" height="36" rx="6" fill="#27272a" stroke="#3f3f46"/>
+    <text x="835" y="46" fill="#f4f4f5">inventory-service</text>
+
+    <rect x="965" y="24" width="160" height="36" rx="6" fill="#27272a" stroke="#3f3f46"/>
+    <text x="1045" y="46" fill="#f4f4f5">Redis / DB (inventory)</text>
+
+    <rect x="1175" y="24" width="120" height="36" rx="6" fill="#27272a" stroke="#3f3f46"/>
+    <text x="1235" y="46" fill="#f4f4f5">Kafka</text>
+  </g>
+
+  <!-- alt box for DB Tx result -->
+  <rect x="55" y="394" width="820" height="106" rx="4" fill="rgba(39,39,42,0.28)" stroke="#52525b" stroke-width="1"/>
+  <path d="M 55 394 L 95 394 L 95 410 L 87 416 L 55 416 Z" fill="#27272a" stroke="#52525b"/>
+  <text x="75" y="409" text-anchor="middle" fill="#e4e4e7" font-size="11" font-weight="600">alt</text>
+  <text x="105" y="409" fill="#d4d4d8" font-size="11" font-weight="600">[DB Transaction OK]</text>
+  <line x1="55" y1="448" x2="875" y2="448" stroke="#52525b" stroke-dasharray="4,3"/>
+  <text x="67" y="464" fill="#d4d4d8" font-size="11" font-weight="600">[DB Transaction Failed]</text>
+
+  <!-- Step 1 -->
+  <line x1="75" y1="104" x2="236" y2="104" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="75" cy="104" r="9" fill="#e4e4e7"/>
+  <text x="75" y="108" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">1</text>
+  <text x="158" y="96" text-anchor="middle" fill="#e4e4e7" font-size="10.5">POST /api/v1/orders (items, idempotency_key)</text>
+
+  <!-- Step 2 -->
+  <line x1="240" y1="142" x2="431" y2="142" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="240" cy="142" r="9" fill="#e4e4e7"/>
+  <text x="240" y="146" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">2</text>
+  <text x="338" y="134" text-anchor="middle" fill="#e4e4e7" font-size="10.5">AcquireOrderIdempotencyKey (TTL 24h)</text>
+
+  <!-- Step 3 -->
+  <line x1="240" y1="180" x2="626" y2="180" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="240" cy="180" r="9" fill="#e4e4e7"/>
+  <text x="240" y="184" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">3</text>
+  <text x="435" y="172" text-anchor="middle" fill="#e4e4e7" font-size="10.5">GetTicketTypes(ticket_type_ids)</text>
+
+  <!-- Step 4 -->
+  <line x1="630" y1="218" x2="244" y2="218" stroke="#a1a1aa" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#arrow-dashed)"/>
+  <circle cx="630" cy="218" r="9" fill="#e4e4e7"/>
+  <text x="630" y="222" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">4</text>
+  <text x="435" y="210" text-anchor="middle" fill="#d4d4d8" font-size="10.5">TicketTypeDetail (price, currency, sku)</text>
+
+  <!-- Step 5 -->
+  <line x1="240" y1="256" x2="831" y2="256" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="240" cy="256" r="9" fill="#e4e4e7"/>
+  <text x="240" y="260" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">5</text>
+  <text x="538" y="248" text-anchor="middle" fill="#e4e4e7" font-size="10.5">gRPC DeductStock(items)</text>
+
+  <!-- Step 6 -->
+  <line x1="835" y1="294" x2="1041" y2="294" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="835" cy="294" r="9" fill="#e4e4e7"/>
+  <text x="835" y="298" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">6</text>
+  <text x="940" y="286" text-anchor="middle" fill="#e4e4e7" font-size="10.5">Atomic deduct stock on Redis (sync DB if miss)</text>
+
+  <!-- Step 7 -->
+  <line x1="835" y1="332" x2="244" y2="332" stroke="#a1a1aa" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#arrow-dashed)"/>
+  <circle cx="835" cy="332" r="9" fill="#e4e4e7"/>
+  <text x="835" y="336" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">7</text>
+  <text x="538" y="324" text-anchor="middle" fill="#d4d4d8" font-size="10.5">DeductStockResponse (success=true)</text>
+
+  <!-- Step 8 -->
+  <line x1="240" y1="370" x2="431" y2="370" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="240" cy="370" r="9" fill="#e4e4e7"/>
+  <text x="240" y="374" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">8</text>
+  <text x="338" y="362" text-anchor="middle" fill="#e4e4e7" font-size="10.5">Tx: INSERT orders(PENDING) + order_items + outbox_event(status=0)</text>
+
+  <!-- Step 9 -->
+  <line x1="240" y1="434" x2="79" y2="434" stroke="#a1a1aa" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#arrow-dashed)"/>
+  <circle cx="240" cy="434" r="9" fill="#e4e4e7"/>
+  <text x="240" y="438" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">9</text>
+  <text x="158" y="426" text-anchor="middle" fill="#d4d4d8" font-size="10.5">201 Created (status=PENDING)</text>
+
+  <!-- Step 10 -->
+  <line x1="240" y1="484" x2="831" y2="484" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="240" cy="484" r="9" fill="#e4e4e7"/>
+  <text x="240" y="488" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">10</text>
+  <text x="538" y="476" text-anchor="middle" fill="#e4e4e7" font-size="10.5">Compensate: RestoreStock + DeleteOrderIdempotencyKey</text>
+
+  <!-- Step 11 -->
+  <line x1="240" y1="534" x2="431" y2="534" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="240" cy="534" r="9" fill="#e4e4e7"/>
+  <text x="240" y="538" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">11</text>
+  <text x="338" y="526" text-anchor="middle" fill="#e4e4e7" font-size="10.5">OutboxRelayJob: ClaimPendingOutboxEvents (SKIP LOCKED, 0 -&gt; 1)</text>
+
+  <!-- Step 12 -->
+  <line x1="240" y1="572" x2="1231" y2="572" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="240" cy="572" r="9" fill="#e4e4e7"/>
+  <text x="240" y="576" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">12</text>
+  <text x="738" y="564" text-anchor="middle" fill="#e4e4e7" font-size="10.5">Publish order.events (OrderCreated) &amp; MarkOutboxEventSuccess (status=2)</text>
+
+  <!-- Step 13 -->
+  <line x1="1235" y1="610" x2="839" y2="610" stroke="#a1a1aa" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#arrow-dashed)"/>
+  <circle cx="1235" cy="610" r="9" fill="#e4e4e7"/>
+  <text x="1235" y="614" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">13</text>
+  <text x="1035" y="602" text-anchor="middle" fill="#d4d4d8" font-size="10.5">Consume order.events (OrderCreated)</text>
+
+  <!-- Step 14 -->
+  <line x1="835" y1="648" x2="1041" y2="648" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="835" cy="648" r="9" fill="#e4e4e7"/>
+  <text x="835" y="652" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">14</text>
+  <text x="940" y="640" text-anchor="middle" fill="#e4e4e7" font-size="10.5">TryAcquireIdempotencyKey ("OrderCreated:" + order_id)</text>
+
+  <!-- Step 15 -->
+  <line x1="835" y1="686" x2="1041" y2="686" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="835" cy="686" r="9" fill="#e4e4e7"/>
+  <text x="835" y="690" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">15</text>
+  <text x="940" y="678" text-anchor="middle" fill="#e4e4e7" font-size="10.5">Tx: HOLD inventory + INSERT outbox_event (reserved / fail)</text>
+
+  <!-- Step 16 -->
+  <line x1="835" y1="724" x2="1231" y2="724" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="835" cy="724" r="9" fill="#e4e4e7"/>
+  <text x="835" y="728" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">16</text>
+  <text x="1035" y="716" text-anchor="middle" fill="#e4e4e7" font-size="10.5">OutboxRelayJob: Publish inventory.reserved / reservation_fail</text>
+
+  <!-- Step 17 -->
+  <line x1="1235" y1="762" x2="244" y2="762" stroke="#a1a1aa" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#arrow-dashed)"/>
+  <circle cx="1235" cy="762" r="9" fill="#e4e4e7"/>
+  <text x="1235" y="766" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">17</text>
+  <text x="738" y="754" text-anchor="middle" fill="#d4d4d8" font-size="10.5">Consume inventory.reserved / inventory.reservation_fail</text>
+
+  <!-- Step 18 -->
+  <line x1="240" y1="800" x2="431" y2="800" stroke="#d4d4d8" stroke-width="1.3" marker-end="url(#arrow-solid)"/>
+  <circle cx="240" cy="800" r="9" fill="#e4e4e7"/>
+  <text x="240" y="804" text-anchor="middle" fill="#18181b" font-size="10" font-weight="700">18</text>
+  <text x="338" y="792" text-anchor="middle" fill="#e4e4e7" font-size="10.5">MarkOrderReserved (PENDING -&gt; RESERVED) / MarkOrderFailed (FAILED)</text>
+</svg>

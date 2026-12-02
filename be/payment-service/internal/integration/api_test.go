@@ -91,12 +91,11 @@ func TestPaymentService_EndToEndLifecycle(t *testing.T) {
 	// 5. Create new payment transaction using seeded active provider
 	buyerID := uuid.New().String()
 	orderID := uuid.New().String()
+	testOrderStore.Put(orderID, buyerID, 750000)
 	idemKey := fmt.Sprintf("pay-idem-%s", uuid.New().String())
 	txPayload := map[string]any{
 		"order_id":        orderID,
 		"provider_id":     seededProviderID.String(),
-		"amount":          750000,
-		"currency":        "VND",
 		"idempotency_key": idemKey,
 	}
 	w = request(t, http.MethodPost, "/api/v1/payments", txPayload, &buyerID)
