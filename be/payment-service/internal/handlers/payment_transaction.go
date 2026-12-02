@@ -59,16 +59,21 @@ func (h *PaymentTransactionHandler) CreatePaymentTransaction(c *gin.Context) {
 			errors.Is(err, dto.ErrInvalidProviderID),
 			errors.Is(err, dto.ErrInvalidAmount),
 			errors.Is(err, dto.ErrInvalidIdempotencyKey),
-			errors.Is(err, dto.ErrProviderInactive):
+			errors.Is(err, dto.ErrProviderInactive),
+			errors.Is(err, dto.ErrOrderNotPayable),
+			errors.Is(err, dto.ErrOrderExpired):
 			respondError(c, http.StatusBadRequest, err)
 		case errors.Is(err, dto.ErrInvalidUserID):
 			respondError(c, http.StatusUnauthorized, err)
 		case errors.Is(err, dto.ErrPaymentForbidden):
 			respondError(c, http.StatusForbidden, err)
-		case errors.Is(err, dto.ErrProviderNotFound):
+		case errors.Is(err, dto.ErrProviderNotFound),
+			errors.Is(err, dto.ErrOrderNotFound):
 			respondError(c, http.StatusNotFound, err)
 		case errors.Is(err, dto.ErrPaymentAlreadyExists):
 			respondError(c, http.StatusConflict, err)
+		case errors.Is(err, dto.ErrOrderServiceUnavailable):
+			respondError(c, http.StatusServiceUnavailable, err)
 		default:
 			respondError(c, http.StatusInternalServerError, err)
 		}

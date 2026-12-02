@@ -6,6 +6,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -31,9 +32,13 @@ INSERT INTO payment_transactions (
     amount,
     currency,
     status,
+    payment_code,
+    checkout_url,
+    provider_transaction_id,
+    expired_at,
     idempotency_key
 ) VALUES (
-    $1, $2, $3, $4, $5, 'NOT_STARTED', $6
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 )
 RETURNING
     id,
@@ -46,17 +51,27 @@ RETURNING
     provider_transaction_id,
     checkout_url,
     idempotency_key,
+    payment_code,
+    reference_code,
+    paid_amount,
+    paid_at,
+    expired_at,
     created_at,
     updated_at
 `
 
 type CreatePaymentTransactionParams struct {
-	OrderID        uuid.UUID `json:"order_id"`
-	UserID         uuid.UUID `json:"user_id"`
-	ProviderID     uuid.UUID `json:"provider_id"`
-	Amount         int64     `json:"amount"`
-	Currency       string    `json:"currency"`
-	IdempotencyKey string    `json:"idempotency_key"`
+	OrderID               uuid.UUID  `json:"order_id"`
+	UserID                uuid.UUID  `json:"user_id"`
+	ProviderID            uuid.UUID  `json:"provider_id"`
+	Amount                int64      `json:"amount"`
+	Currency              string     `json:"currency"`
+	Status                string     `json:"status"`
+	PaymentCode           *string    `json:"payment_code"`
+	CheckoutUrl           *string    `json:"checkout_url"`
+	ProviderTransactionID *string    `json:"provider_transaction_id"`
+	ExpiredAt             *time.Time `json:"expired_at"`
+	IdempotencyKey        string     `json:"idempotency_key"`
 }
 
 func (q *Queries) CreatePaymentTransaction(ctx context.Context, arg CreatePaymentTransactionParams) (PaymentTransaction, error) {
@@ -66,6 +81,11 @@ func (q *Queries) CreatePaymentTransaction(ctx context.Context, arg CreatePaymen
 		arg.ProviderID,
 		arg.Amount,
 		arg.Currency,
+		arg.Status,
+		arg.PaymentCode,
+		arg.CheckoutUrl,
+		arg.ProviderTransactionID,
+		arg.ExpiredAt,
 		arg.IdempotencyKey,
 	)
 	var i PaymentTransaction
@@ -80,6 +100,11 @@ func (q *Queries) CreatePaymentTransaction(ctx context.Context, arg CreatePaymen
 		&i.ProviderTransactionID,
 		&i.CheckoutUrl,
 		&i.IdempotencyKey,
+		&i.PaymentCode,
+		&i.ReferenceCode,
+		&i.PaidAmount,
+		&i.PaidAt,
+		&i.ExpiredAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -98,6 +123,11 @@ SELECT
     provider_transaction_id,
     checkout_url,
     idempotency_key,
+    payment_code,
+    reference_code,
+    paid_amount,
+    paid_at,
+    expired_at,
     created_at,
     updated_at
 FROM payment_transactions
@@ -118,6 +148,11 @@ func (q *Queries) GetPaymentTransactionByID(ctx context.Context, id uuid.UUID) (
 		&i.ProviderTransactionID,
 		&i.CheckoutUrl,
 		&i.IdempotencyKey,
+		&i.PaymentCode,
+		&i.ReferenceCode,
+		&i.PaidAmount,
+		&i.PaidAt,
+		&i.ExpiredAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -136,6 +171,11 @@ SELECT
     provider_transaction_id,
     checkout_url,
     idempotency_key,
+    payment_code,
+    reference_code,
+    paid_amount,
+    paid_at,
+    expired_at,
     created_at,
     updated_at
 FROM payment_transactions
@@ -156,6 +196,11 @@ func (q *Queries) GetPaymentTransactionByIdempotencyKey(ctx context.Context, ide
 		&i.ProviderTransactionID,
 		&i.CheckoutUrl,
 		&i.IdempotencyKey,
+		&i.PaymentCode,
+		&i.ReferenceCode,
+		&i.PaidAmount,
+		&i.PaidAt,
+		&i.ExpiredAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -174,6 +219,11 @@ SELECT
     provider_transaction_id,
     checkout_url,
     idempotency_key,
+    payment_code,
+    reference_code,
+    paid_amount,
+    paid_at,
+    expired_at,
     created_at,
     updated_at
 FROM payment_transactions
@@ -194,6 +244,59 @@ func (q *Queries) GetPaymentTransactionByOrderID(ctx context.Context, orderID uu
 		&i.ProviderTransactionID,
 		&i.CheckoutUrl,
 		&i.IdempotencyKey,
+		&i.PaymentCode,
+		&i.ReferenceCode,
+		&i.PaidAmount,
+		&i.PaidAt,
+		&i.ExpiredAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getPaymentTransactionByPaymentCode = `-- name: GetPaymentTransactionByPaymentCode :one
+SELECT
+    id,
+    order_id,
+    user_id,
+    provider_id,
+    amount,
+    currency,
+    status,
+    provider_transaction_id,
+    checkout_url,
+    idempotency_key,
+    payment_code,
+    reference_code,
+    paid_amount,
+    paid_at,
+    expired_at,
+    created_at,
+    updated_at
+FROM payment_transactions
+WHERE LOWER(payment_code) = LOWER($1)
+`
+
+func (q *Queries) GetPaymentTransactionByPaymentCode(ctx context.Context, paymentCode string) (PaymentTransaction, error) {
+	row := q.db.QueryRow(ctx, getPaymentTransactionByPaymentCode, paymentCode)
+	var i PaymentTransaction
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.UserID,
+		&i.ProviderID,
+		&i.Amount,
+		&i.Currency,
+		&i.Status,
+		&i.ProviderTransactionID,
+		&i.CheckoutUrl,
+		&i.IdempotencyKey,
+		&i.PaymentCode,
+		&i.ReferenceCode,
+		&i.PaidAmount,
+		&i.PaidAt,
+		&i.ExpiredAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -212,6 +315,11 @@ SELECT
     provider_transaction_id,
     checkout_url,
     idempotency_key,
+    payment_code,
+    reference_code,
+    paid_amount,
+    paid_at,
+    expired_at,
     created_at,
     updated_at
 FROM payment_transactions
@@ -232,7 +340,7 @@ func (q *Queries) ListPaymentTransactionsByUserID(ctx context.Context, arg ListP
 		return nil, err
 	}
 	defer rows.Close()
-	items := []PaymentTransaction{}
+	var items []PaymentTransaction
 	for rows.Next() {
 		var i PaymentTransaction
 		if err := rows.Scan(
@@ -246,6 +354,11 @@ func (q *Queries) ListPaymentTransactionsByUserID(ctx context.Context, arg ListP
 			&i.ProviderTransactionID,
 			&i.CheckoutUrl,
 			&i.IdempotencyKey,
+			&i.PaymentCode,
+			&i.ReferenceCode,
+			&i.PaidAmount,
+			&i.PaidAt,
+			&i.ExpiredAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -257,4 +370,76 @@ func (q *Queries) ListPaymentTransactionsByUserID(ctx context.Context, arg ListP
 		return nil, err
 	}
 	return items, nil
+}
+
+const markPaymentTransactionSuccessAtomic = `-- name: MarkPaymentTransactionSuccessAtomic :one
+UPDATE payment_transactions
+SET
+    status = 'SUCCESS',
+    provider_transaction_id = $2,
+    reference_code = $3,
+    paid_amount = $4,
+    paid_at = $5,
+    updated_at = NOW()
+WHERE LOWER(payment_code) = LOWER($1)
+  AND status IN ('NOT_STARTED', 'EXECUTING')
+  AND amount = $4
+  AND (expired_at IS NULL OR expired_at > NOW())
+RETURNING
+    id,
+    order_id,
+    user_id,
+    provider_id,
+    amount,
+    currency,
+    status,
+    provider_transaction_id,
+    checkout_url,
+    idempotency_key,
+    payment_code,
+    reference_code,
+    paid_amount,
+    paid_at,
+    expired_at,
+    created_at,
+    updated_at
+`
+
+type MarkPaymentTransactionSuccessAtomicParams struct {
+	PaymentCode           string     `json:"payment_code"`
+	ProviderTransactionID *string    `json:"provider_transaction_id"`
+	ReferenceCode         *string    `json:"reference_code"`
+	PaidAmount            int64      `json:"paid_amount"`
+	PaidAt                *time.Time `json:"paid_at"`
+}
+
+func (q *Queries) MarkPaymentTransactionSuccessAtomic(ctx context.Context, arg MarkPaymentTransactionSuccessAtomicParams) (PaymentTransaction, error) {
+	row := q.db.QueryRow(ctx, markPaymentTransactionSuccessAtomic,
+		arg.PaymentCode,
+		arg.ProviderTransactionID,
+		arg.ReferenceCode,
+		arg.PaidAmount,
+		arg.PaidAt,
+	)
+	var i PaymentTransaction
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.UserID,
+		&i.ProviderID,
+		&i.Amount,
+		&i.Currency,
+		&i.Status,
+		&i.ProviderTransactionID,
+		&i.CheckoutUrl,
+		&i.IdempotencyKey,
+		&i.PaymentCode,
+		&i.ReferenceCode,
+		&i.PaidAmount,
+		&i.PaidAt,
+		&i.ExpiredAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

@@ -2,15 +2,30 @@ package services
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
+	"math/big"
 	"strings"
+	"time"
 
+	pbOrder "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/order"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/config"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/database/db"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/handlers/dto"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/providers"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/repository"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const (
+	defaultPayCodePrefix = "TD"
+	payCodeRandomLen     = 8
+	payCodeAlphabet      = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 )
 
 type PaymentTransactionService interface {
@@ -21,11 +36,28 @@ type PaymentTransactionService interface {
 }
 
 type paymentTransactionService struct {
-	repo repository.PaymentRepository
+	repo          repository.PaymentRepository
+	orderClient   pbOrder.OrderServiceClient
+	registry      *providers.Registry
+	payCodePrefix string
 }
 
-func NewPaymentTransactionService(repo repository.PaymentRepository) PaymentTransactionService {
-	return &paymentTransactionService{repo: repo}
+func NewPaymentTransactionService(
+	repo repository.PaymentRepository,
+	orderClient pbOrder.OrderServiceClient,
+	registry *providers.Registry,
+	payCodePrefix string,
+) PaymentTransactionService {
+	prefix := strings.ToUpper(strings.TrimSpace(payCodePrefix))
+	if prefix == "" {
+		prefix = defaultPayCodePrefix
+	}
+	return &paymentTransactionService{
+		repo:          repo,
+		orderClient:   orderClient,
+		registry:      registry,
+		payCodePrefix: prefix,
+	}
 }
 
 func (s *paymentTransactionService) CreatePaymentTransaction(
@@ -42,18 +74,10 @@ func (s *paymentTransactionService) CreatePaymentTransaction(
 	if req.ProviderID == uuid.Nil {
 		return nil, dto.ErrInvalidProviderID
 	}
-	if req.Amount <= 0 {
-		return nil, dto.ErrInvalidAmount
-	}
 
 	idempotencyKey := strings.TrimSpace(req.IdempotencyKey)
 	if idempotencyKey == "" {
 		return nil, dto.ErrInvalidIdempotencyKey
-	}
-
-	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
-	if currency == "" {
-		currency = "VND"
 	}
 
 	// Idempotency check
@@ -80,6 +104,51 @@ func (s *paymentTransactionService) CreatePaymentTransaction(
 		return nil, dto.ErrProviderInactive
 	}
 
+	// Fetch authoritative order details via internal gRPC
+	if s.orderClient == nil {
+		return nil, dto.ErrOrderServiceUnavailable
+	}
+	orderResp, err := s.orderClient.GetOrderByID(ctx, &pbOrder.GetOrderByIDRequest{
+		OrderId: req.OrderID.String(),
+	})
+	if err != nil {
+		if st, ok := status.FromError(err); ok {
+			switch st.Code() {
+			case codes.NotFound:
+				return nil, dto.ErrOrderNotFound
+			case codes.InvalidArgument:
+				return nil, dto.ErrInvalidOrderID
+			}
+		}
+		return nil, fmt.Errorf("%w: %v", dto.ErrOrderServiceUnavailable, err)
+	}
+	order := orderResp.GetOrder()
+	if order == nil {
+		return nil, dto.ErrOrderNotFound
+	}
+	if order.GetUserId() != userID.String() {
+		return nil, dto.ErrPaymentForbidden
+	}
+	if !strings.EqualFold(order.GetStatus(), "RESERVED") {
+		return nil, dto.ErrOrderNotPayable
+	}
+	var expiredAt *time.Time
+	if order.GetExpiresAt() != nil {
+		exp := order.GetExpiresAt().AsTime()
+		if !exp.After(time.Now()) {
+			return nil, dto.ErrOrderExpired
+		}
+		expiredAt = &exp
+	}
+	if order.GetTotalAmount() <= 0 {
+		return nil, dto.ErrInvalidAmount
+	}
+
+	currency := strings.ToUpper(strings.TrimSpace(order.GetCurrency()))
+	if currency == "" {
+		currency = "VND"
+	}
+
 	// Check if a payment transaction already exists for this order
 	if _, err := s.repo.Queries().GetPaymentTransactionByOrderID(ctx, req.OrderID); err == nil {
 		return nil, dto.ErrPaymentAlreadyExists
@@ -87,23 +156,72 @@ func (s *paymentTransactionService) CreatePaymentTransaction(
 		return nil, err
 	}
 
-	tx, err := s.repo.Queries().CreatePaymentTransaction(ctx, db.CreatePaymentTransactionParams{
-		OrderID:        req.OrderID,
-		UserID:         userID,
-		ProviderID:     req.ProviderID,
-		Amount:         req.Amount,
-		Currency:       currency,
-		IdempotencyKey: idempotencyKey,
-	})
+	if s.registry == nil {
+		return nil, providers.ErrProviderNotRegistered
+	}
+	adapter, err := s.registry.Get(provider.Code)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return nil, dto.ErrPaymentAlreadyExists
-		}
 		return nil, err
 	}
 
-	return mapTransactionToDTO(tx), nil
+	// Retry on unique payment_code collision
+	const maxAttempts = 5
+	randomLen := config.App.SePay.PayCodeRandomLen
+	if randomLen <= 0 {
+		randomLen = payCodeRandomLen
+	}
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		payCode, genErr := generatePaymentCode(s.payCodePrefix, randomLen)
+		if genErr != nil {
+			return nil, genErr
+		}
+
+		out, createErr := adapter.CreatePayment(ctx, providers.CreatePaymentInput{
+			OrderID:     req.OrderID.String(),
+			PaymentCode: payCode,
+			Amount:      order.GetTotalAmount(),
+			Currency:    currency,
+			Description: payCode,
+			ExpiredAt:   expiredAt,
+		})
+		if createErr != nil {
+			return nil, createErr
+		}
+
+		var checkoutURL *string
+		if strings.TrimSpace(out.CheckoutURL) != "" {
+			u := out.CheckoutURL
+			checkoutURL = &u
+		}
+
+		tx, err := s.repo.Queries().CreatePaymentTransaction(ctx, db.CreatePaymentTransactionParams{
+			OrderID:               req.OrderID,
+			UserID:                userID,
+			ProviderID:            req.ProviderID,
+			Amount:                order.GetTotalAmount(),
+			Currency:              currency,
+			Status:                dto.PaymentStatusExecuting,
+			PaymentCode:           &payCode,
+			CheckoutUrl:           checkoutURL,
+			ProviderTransactionID: out.ProviderTransactionID,
+			ExpiredAt:             expiredAt,
+			IdempotencyKey:        idempotencyKey,
+		})
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				if strings.Contains(pgErr.ConstraintName, "payment_code") {
+					continue
+				}
+				return nil, dto.ErrPaymentAlreadyExists
+			}
+			return nil, err
+		}
+
+		return mapTransactionToDTO(tx), nil
+	}
+
+	return nil, errors.New("failed to allocate unique payment_code after retries")
 }
 
 func (s *paymentTransactionService) GetByID(ctx context.Context, userID uuid.UUID, id uuid.UUID) (*dto.PaymentTransactionResponse, error) {
@@ -174,10 +292,31 @@ func mapTransactionToDTO(tx db.PaymentTransaction) *dto.PaymentTransactionRespon
 		Amount:                tx.Amount,
 		Currency:              strings.TrimSpace(tx.Currency),
 		Status:                tx.Status,
+		PaymentCode:           tx.PaymentCode,
 		ProviderTransactionID: tx.ProviderTransactionID,
 		CheckoutURL:           tx.CheckoutUrl,
+		ReferenceCode:         tx.ReferenceCode,
+		PaidAmount:            tx.PaidAmount,
+		PaidAt:                tx.PaidAt,
+		ExpiredAt:             tx.ExpiredAt,
 		IdempotencyKey:        tx.IdempotencyKey,
 		CreatedAt:             tx.CreatedAt,
 		UpdatedAt:             tx.UpdatedAt,
 	}
+}
+
+func generatePaymentCode(prefix string, randomLen int) (string, error) {
+	if randomLen <= 0 {
+		randomLen = payCodeRandomLen
+	}
+	buf := make([]byte, randomLen)
+	maxIdx := big.NewInt(int64(len(payCodeAlphabet)))
+	for i := range buf {
+		n, err := rand.Int(rand.Reader, maxIdx)
+		if err != nil {
+			return "", err
+		}
+		buf[i] = payCodeAlphabet[n.Int64()]
+	}
+	return prefix + string(buf), nil
 }

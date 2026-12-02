@@ -14,6 +14,7 @@ import (
 type mockOrderService struct {
 	reservedOrderID uuid.UUID
 	failedOrderID   uuid.UUID
+	paidOrderID     uuid.UUID
 	failedMessage   string
 	err             error
 }
@@ -43,6 +44,13 @@ func (m *mockOrderService) HandleInventoryReservationFailed(ctx context.Context,
 	}
 	m.failedOrderID = payload.OrderID
 	m.failedMessage = payload.Message
+	return nil
+}
+func (m *mockOrderService) HandlePaymentSucceeded(ctx context.Context, eventID string, payload events.PaymentSucceededPayload) error {
+	if m.err != nil {
+		return m.err
+	}
+	m.paidOrderID = payload.OrderID
 	return nil
 }
 

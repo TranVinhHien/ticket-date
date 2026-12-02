@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package order;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/order;pbOrder";
+
+service OrderService {
+  rpc GetOrderByID(GetOrderByIDRequest) returns (GetOrderByIDResponse);
+}
+
+message GetOrderByIDRequest {
+  string order_id = 1;
+}
+
+message OrderItem {
+  string id = 1;
+  string order_id = 2;
+  string ticket_type_id = 3;
+  string ticket_type_name = 4;
+  string sku = 5;
+  int32 quantity = 6;
+  int64 unit_price = 7;
+  int64 subtotal = 8;
+  google.protobuf.Timestamp created_at = 9;
+}
+
+message Order {
+  string id = 1;
+  string user_id = 2;
+  string order_code = 3;
+  int64 total_amount = 4;
+  string currency = 5;
+  string status = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  google.protobuf.Timestamp paid_at = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+  repeated OrderItem items = 11;
+}
+
+message GetOrderByIDResponse {
+  Order order = 1;
+}

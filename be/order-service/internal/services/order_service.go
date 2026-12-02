@@ -16,6 +16,7 @@ import (
 	pbInventory "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/inventory"
 	"github.com/TranVinhHien/ticket-date/be/common/kafka/events"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/cache"
+	"github.com/TranVinhHien/ticket-date/be/order-service/internal/config"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/database/db"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/handlers/dto"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/repository"
@@ -42,6 +43,7 @@ type OrderService interface {
 	ListMyOrders(ctx context.Context, userID uuid.UUID, page, limit int) ([]dto.OrderResponse, int64, error)
 	HandleInventoryReserved(ctx context.Context, eventID string, payload events.InventoryReservedPayload) error
 	HandleInventoryReservationFailed(ctx context.Context, eventID string, payload events.InventoryReservationFailedPayload) error
+	HandlePaymentSucceeded(ctx context.Context, eventID string, payload events.PaymentSucceededPayload) error
 }
 
 type orderService struct {
@@ -63,6 +65,41 @@ func NewOrderService(
 		inventoryClient: inventoryClient,
 		eventClient:     eventClient,
 	}
+}
+
+func (s *orderService) orderValidity() time.Duration {
+	if config.App.Order.OrderValidity > 0 {
+		return config.App.Order.OrderValidity
+	}
+	return DefaultOrderValidity
+}
+
+func (s *orderService) defaultCurrency() string {
+	if c := strings.TrimSpace(config.App.Order.DefaultCurrency); c != "" {
+		return strings.ToUpper(c)
+	}
+	return DefaultCurrency
+}
+
+func (s *orderService) idempotencyTTL() time.Duration {
+	if config.App.Order.IdempotencyTTL > 0 {
+		return config.App.Order.IdempotencyTTL
+	}
+	return DefaultIdempotencyTTL
+}
+
+func (s *orderService) compensateTTL() time.Duration {
+	if config.App.Order.CompensateTTL > 0 {
+		return config.App.Order.CompensateTTL
+	}
+	return DefaultCompensateTTL
+}
+
+func (s *orderService) maxIdempotencyKeyLen() int {
+	if config.App.Order.MaxIdempotencyKeyLen > 0 {
+		return config.App.Order.MaxIdempotencyKeyLen
+	}
+	return MaxIdempotencyKeyLen
 }
 
 func generateOrderCode() string {
@@ -87,8 +124,8 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 	}
 
 	idempotencyKey := strings.TrimSpace(req.IdempotencyKey)
-	if len(idempotencyKey) > MaxIdempotencyKeyLen {
-		log.Printf("[OrderService.CreateOrder] Validation failed: idempotency key exceeds %d chars", MaxIdempotencyKeyLen)
+	if len(idempotencyKey) > s.maxIdempotencyKeyLen() {
+		log.Printf("[OrderService.CreateOrder] Validation failed: idempotency key exceeds %d chars", s.maxIdempotencyKeyLen())
 		return nil, dto.ErrInvalidIdempotencyKey
 	}
 
@@ -233,7 +270,7 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 	}
 
 	orderCode := generateOrderCode()
-	expiresAt := time.Now().Add(DefaultOrderValidity)
+	expiresAt := time.Now().Add(s.orderValidity())
 
 	var finalResp *dto.OrderResponse
 
@@ -347,7 +384,7 @@ func (s *orderService) acquireOrReplayIdempotency(ctx context.Context, userID uu
 		UserID:    userID,
 		Key:       key,
 		OrderID:   orderID,
-		ExpiresAt: time.Now().Add(DefaultIdempotencyTTL),
+		ExpiresAt: time.Now().Add(s.idempotencyTTL()),
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("acquire idempotency key: %w", err)
@@ -371,7 +408,7 @@ func (s *orderService) releaseIdempotencyKey(ctx context.Context, userID uuid.UU
 	if queries == nil {
 		return
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultCompensateTTL)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.compensateTTL())
 	defer cancel()
 
 	if err := queries.DeleteOrderIdempotencyKey(cleanupCtx, db.DeleteOrderIdempotencyKeyParams{
@@ -390,7 +427,7 @@ func (s *orderService) compensateDeductedStock(ctx context.Context, items []*pbI
 		return
 	}
 
-	compensateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultCompensateTTL)
+	compensateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.compensateTTL())
 	defer cancel()
 
 	log.Printf("[OrderService.CreateOrder] Compensating deducted stock via InventoryService.RestoreStock: itemsCount=%d", len(items))
@@ -596,5 +633,37 @@ func (s *orderService) HandleInventoryReservationFailed(ctx context.Context, eve
 
 	log.Printf("[OrderService.HandleInventoryReservationFailed] Order updated to %s: order_id=%s event_id=%s message=%q",
 		updated.Status, updated.ID, eventID, msg)
+	return nil
+}
+
+// HandlePaymentSucceeded updates a RESERVED order to PAID upon receiving PaymentSucceeded.
+func (s *orderService) HandlePaymentSucceeded(ctx context.Context, eventID string, payload events.PaymentSucceededPayload) error {
+	if payload.OrderID == uuid.Nil {
+		return fmt.Errorf("invalid order_id in %s event", events.TopicPaymentEvents)
+	}
+	if s.repo == nil || s.repo.Queries() == nil {
+		return errors.New("database queries not initialized")
+	}
+
+	paidAt := payload.PaidAt
+	if paidAt.IsZero() {
+		paidAt = time.Now().UTC()
+	}
+
+	updated, err := s.repo.Queries().MarkOrderPaid(ctx, db.MarkOrderPaidParams{
+		ID:     payload.OrderID,
+		PaidAt: &paidAt,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			log.Printf("[OrderService.HandlePaymentSucceeded] Skipped update (order not found or not RESERVED): order_id=%s event_id=%s",
+				payload.OrderID, eventID)
+			return nil
+		}
+		return fmt.Errorf("mark order PAID order_id=%s: %w", payload.OrderID, err)
+	}
+
+	log.Printf("[OrderService.HandlePaymentSucceeded] Order updated to %s: order_id=%s event_id=%s",
+		updated.Status, updated.ID, eventID)
 	return nil
 }

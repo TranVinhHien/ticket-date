@@ -17,6 +17,8 @@ grpc_client:
   event_port: 50051
   inventory_host: localhost
   inventory_port: 50052
+  order_host: localhost
+  order_port: 50053
 
 token:
   secret: "change-me-to-a-long-random-secret"
@@ -64,12 +66,21 @@ kafka:
   allow_auto_topic: true
 
 cron:
-  enabled: true
-  pending_orders:
-    enabled: true
-    interval: "1m"
-    batch: 1000
-  outbox_relay:
-    enabled: true
-    interval: "2s"
-    batch: 1000
+  enabled: false
+  reconciliation:
+    enabled: false
+    interval: "15m"
+
+sepay:
+  env: "sandbox"
+  api_base_url: "https://userapi-sandbox.sepay.vn/v2"
+  api_key: ""
+  webhook_secret: ""
+  bank_code: ""
+  account_number: ""
+  pay_code_prefix: "TD"
+  pay_code_random_len: 8
+  vietqr_base_url: "https://vietqr.app/img"
+  vietqr_template: "compact"
+  bank_memo_prefix: ""
+  webhook_max_skew: "5m"

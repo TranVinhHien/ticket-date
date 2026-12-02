@@ -21,6 +21,15 @@ type Config struct {
 	ExternalServices ExternalServicesConfig `mapstructure:"external_services"`
 	AWS              AWSConfig              `mapstructure:"aws"`
 	Cron             CronConfig             `mapstructure:"cron"`
+	Order            OrderConfig            `mapstructure:"order"`
+}
+
+type OrderConfig struct {
+	DefaultCurrency      string        `mapstructure:"default_currency"`
+	OrderValidity        time.Duration `mapstructure:"order_validity"`
+	IdempotencyTTL       time.Duration `mapstructure:"idempotency_ttl"`
+	CompensateTTL        time.Duration `mapstructure:"compensate_ttl"`
+	MaxIdempotencyKeyLen int           `mapstructure:"max_idempotency_key_len"`
 }
 
 type AppMetadataConfig struct {
@@ -208,6 +217,11 @@ func LoadConfig(path string) (*Config, error) {
 	v.SetDefault("kafka.retry_backoff", 500*time.Millisecond)
 	v.SetDefault("kafka.dlq_enabled", true)
 	v.SetDefault("kafka.dlq_suffix", ".dlq")
+	v.SetDefault("order.default_currency", "VND")
+	v.SetDefault("order.order_validity", 15*time.Minute)
+	v.SetDefault("order.idempotency_ttl", 24*time.Hour)
+	v.SetDefault("order.compensate_ttl", 5*time.Second)
+	v.SetDefault("order.max_idempotency_key_len", 64)
 
 	// Bind environment variables for Docker Compose and K8s Secrets
 	_ = v.BindEnv("http_server.port", "PORT", "SERVER_PORT", "HTTP_SERVER_PORT")

@@ -66,7 +66,7 @@ func (q *Queries) DeletePaymentProvider(ctx context.Context, id uuid.UUID) error
 const getPaymentProviderByCode = `-- name: GetPaymentProviderByCode :one
 SELECT id, code, name, is_active, created_at, updated_at
 FROM payment_providers
-WHERE code = $1
+WHERE LOWER(code) = LOWER($1)
 `
 
 func (q *Queries) GetPaymentProviderByCode(ctx context.Context, code string) (PaymentProvider, error) {

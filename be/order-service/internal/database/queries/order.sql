@@ -177,3 +177,14 @@ WHERE id = $1
   AND status = 'PENDING'
   AND deleted_at IS NULL
 RETURNING *;
+
+-- name: MarkOrderPaid :one
+UPDATE orders
+SET
+    status = 'PAID',
+    paid_at = $2,
+    updated_at = NOW()
+WHERE id = $1
+  AND status = 'RESERVED'
+  AND deleted_at IS NULL
+RETURNING *;

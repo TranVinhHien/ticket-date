@@ -2,6 +2,8 @@ module github.com/TranVinhHien/ticket-date/be/payment-service
 
 go 1.26.0
 
+replace github.com/TranVinhHien/ticket-date/be/common => ../common
+
 require (
 	github.com/TranVinhHien/ticket-date/be/common v0.0.0-20261130142153-99b699390198
 	github.com/gin-gonic/gin v1.12.0

@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	grpcClient "github.com/TranVinhHien/ticket-date/be/common/grpc/client"
+	pbOrder "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/order"
 	commonKafka "github.com/TranVinhHien/ticket-date/be/common/kafka"
 	_ "github.com/TranVinhHien/ticket-date/be/payment-service/docs"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/config"
@@ -17,6 +19,7 @@ import (
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/database"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/database/migrations"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/handlers"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/providers"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/repository"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/router"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/services"
@@ -66,9 +69,23 @@ func main() {
 	// Initialize repositories
 	paymentRepo := repository.NewPaymentRepository(pool)
 
-	// Initialize services
-	providerService := services.NewPaymentProviderService(paymentRepo)
-	transactionService := services.NewPaymentTransactionService(paymentRepo)
+	// Initialize gRPC client pool for order-service
+	var orderClient pbOrder.OrderServiceClient
+	if config.App.GRPCClient.OrderHost != "" && config.App.GRPCClient.OrderPort != 0 {
+		orderAddr := fmt.Sprintf("%s:%d", config.App.GRPCClient.OrderHost, config.App.GRPCClient.OrderPort)
+		orderPool, err := grpcClient.NewClientPool(
+			orderAddr,
+			4,
+			grpcClient.WithTimeout(5*time.Second),
+			grpcClient.WithInsecure(),
+		)
+		if err != nil {
+			log.Printf("Warning: failed to connect to order gRPC server at %s: %v", orderAddr, err)
+		} else {
+			defer orderPool.Close()
+			orderClient = pbOrder.NewOrderServiceClient(orderPool)
+		}
+	}
 
 	// Initialize Kafka producer if brokers are configured
 	var kafkaProducer commonKafka.Producer
@@ -94,12 +111,26 @@ func main() {
 		}
 	}
 
+	// Initialize provider registry (single registration point for all payment providers)
+	providerRegistry := providers.NewDefaultRegistry(&config.App)
+
+	// Initialize services
+	providerService := services.NewPaymentProviderService(paymentRepo)
+	transactionService := services.NewPaymentTransactionService(
+		paymentRepo,
+		orderClient,
+		providerRegistry,
+		config.App.SePay.PayCodePrefix,
+	)
+	webhookService := services.NewWebhookService(paymentRepo, providerRegistry, kafkaProducer)
+
 	// Initialize and start cron jobs
 	if config.App.Cron.Enabled {
 		cronManager, err := cron.NewConfiguredManager(
 			config.App.Cron,
 			paymentRepo,
-			kafkaProducer,
+			providerRegistry,
+			webhookService,
 		)
 		if err != nil {
 			log.Fatalf("Failed to initialize cron manager: %v", err)
@@ -113,9 +144,10 @@ func main() {
 	// Initialize handlers
 	providerHandler := handlers.NewPaymentProviderHandler(providerService)
 	transactionHandler := handlers.NewPaymentTransactionHandler(transactionService)
+	webhookHandler := handlers.NewWebhookHandler(webhookService)
 
 	// Setup Router
-	r := router.SetupRouter(providerHandler, transactionHandler)
+	r := router.SetupRouter(providerHandler, transactionHandler, webhookHandler)
 
 	// Start server
 	address := fmt.Sprintf(":%d", config.App.HttpServer.Port)

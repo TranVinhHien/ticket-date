@@ -19,8 +19,14 @@ import (
 func SetupRouter(
 	providerHandler *handlers.PaymentProviderHandler,
 	transactionHandler *handlers.PaymentTransactionHandler,
+	webhookHandler *handlers.WebhookHandler,
 ) *gin.Engine {
 	r := gin.Default()
+
+	// Public provider webhook endpoints (authenticated via provider signature, not user JWT)
+	if webhookHandler != nil {
+		r.POST("/api/v1/webhooks/:providerCode", webhookHandler.HandleWebhook)
+	}
 
 	// Gateway Auth Middleware extracts X-User-ID header passed by API Gateway
 	r.Use(middleware.GatewayAuthMiddleware())

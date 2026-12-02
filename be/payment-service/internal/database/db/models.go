@@ -20,18 +20,23 @@ type PaymentProvider struct {
 }
 
 type PaymentTransaction struct {
-	ID                    uuid.UUID `json:"id"`
-	OrderID               uuid.UUID `json:"order_id"`
-	UserID                uuid.UUID `json:"user_id"`
-	ProviderID            uuid.UUID `json:"provider_id"`
-	Amount                int64     `json:"amount"`
-	Currency              string    `json:"currency"`
-	Status                string    `json:"status"`
-	ProviderTransactionID *string   `json:"provider_transaction_id"`
-	CheckoutUrl           *string   `json:"checkout_url"`
-	IdempotencyKey        string    `json:"idempotency_key"`
-	CreatedAt             time.Time `json:"created_at"`
-	UpdatedAt             time.Time `json:"updated_at"`
+	ID                    uuid.UUID  `json:"id"`
+	OrderID               uuid.UUID  `json:"order_id"`
+	UserID                uuid.UUID  `json:"user_id"`
+	ProviderID            uuid.UUID  `json:"provider_id"`
+	Amount                int64      `json:"amount"`
+	Currency              string     `json:"currency"`
+	Status                string     `json:"status"`
+	ProviderTransactionID *string    `json:"provider_transaction_id"`
+	CheckoutUrl           *string    `json:"checkout_url"`
+	IdempotencyKey        string     `json:"idempotency_key"`
+	PaymentCode           *string    `json:"payment_code"`
+	ReferenceCode         *string    `json:"reference_code"`
+	PaidAmount            int64      `json:"paid_amount"`
+	PaidAt                *time.Time `json:"paid_at"`
+	ExpiredAt             *time.Time `json:"expired_at"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
 type WalletAccount struct {
@@ -65,6 +70,14 @@ type PaymentWebhookEvent struct {
 	EventType            string     `json:"event_type"`
 	Payload              []byte     `json:"payload"`
 	ProcessingStatus     string     `json:"processing_status"`
+	Verdict              *bool      `json:"verdict"`
+	ErrorReason          *string    `json:"error_reason"`
 	ReceivedAt           time.Time  `json:"received_at"`
 	ProcessedAt          *time.Time `json:"processed_at"`
+}
+
+type ReconciliationCursor struct {
+	ProviderID  uuid.UUID `json:"provider_id"`
+	LastSinceID string    `json:"last_since_id"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }

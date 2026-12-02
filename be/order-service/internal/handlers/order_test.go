@@ -52,6 +52,10 @@ func (m *mockOrderService) HandleInventoryReservationFailed(ctx context.Context,
 	return nil
 }
 
+func (m *mockOrderService) HandlePaymentSucceeded(ctx context.Context, eventID string, payload events.PaymentSucceededPayload) error {
+	return nil
+}
+
 func setupTestRouter(svc *mockOrderService) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

@@ -21,10 +21,18 @@ type Querier interface {
 	GetPaymentTransactionByID(ctx context.Context, id uuid.UUID) (PaymentTransaction, error)
 	GetPaymentTransactionByIdempotencyKey(ctx context.Context, idempotencyKey string) (PaymentTransaction, error)
 	GetPaymentTransactionByOrderID(ctx context.Context, orderID uuid.UUID) (PaymentTransaction, error)
+	GetPaymentTransactionByPaymentCode(ctx context.Context, paymentCode string) (PaymentTransaction, error)
+	GetReconciliationCursor(ctx context.Context, providerID uuid.UUID) (ReconciliationCursor, error)
+	GetWebhookEventByProviderEventID(ctx context.Context, arg GetWebhookEventByProviderEventIDParams) (PaymentWebhookEvent, error)
+	InsertProcessedReconciliationTxIgnoreConflict(ctx context.Context, arg InsertProcessedReconciliationTxIgnoreConflictParams) (int64, error)
+	InsertWebhookEventIgnoreConflict(ctx context.Context, arg InsertWebhookEventIgnoreConflictParams) (PaymentWebhookEvent, error)
 	ListActivePaymentProviders(ctx context.Context) ([]PaymentProvider, error)
 	ListPaymentProviders(ctx context.Context, arg ListPaymentProvidersParams) ([]PaymentProvider, error)
 	ListPaymentTransactionsByUserID(ctx context.Context, arg ListPaymentTransactionsByUserIDParams) ([]PaymentTransaction, error)
+	MarkPaymentTransactionSuccessAtomic(ctx context.Context, arg MarkPaymentTransactionSuccessAtomicParams) (PaymentTransaction, error)
 	UpdatePaymentProvider(ctx context.Context, arg UpdatePaymentProviderParams) (PaymentProvider, error)
+	UpdateWebhookEventVerdict(ctx context.Context, arg UpdateWebhookEventVerdictParams) (PaymentWebhookEvent, error)
+	UpsertReconciliationCursor(ctx context.Context, arg UpsertReconciliationCursorParams) error
 }
 
 var _ Querier = (*Queries)(nil)

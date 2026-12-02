@@ -21,6 +21,7 @@ type Config struct {
 	ExternalServices ExternalServicesConfig `mapstructure:"external_services"`
 	AWS              AWSConfig              `mapstructure:"aws"`
 	Cron             CronConfig             `mapstructure:"cron"`
+	SePay            SePayConfig            `mapstructure:"sepay"`
 }
 
 type AppMetadataConfig struct {
@@ -44,6 +45,8 @@ type GRPCClientConfig struct {
 	InventoryPort int    `mapstructure:"inventory_port"`
 	EventHost     string `mapstructure:"event_host"`
 	EventPort     int    `mapstructure:"event_port"`
+	OrderHost     string `mapstructure:"order_host"`
+	OrderPort     int    `mapstructure:"order_port"`
 }
 
 type LoggerConfig struct {
@@ -114,7 +117,23 @@ type CronJobConfig struct {
 }
 
 type CronConfig struct {
-	Enabled bool `mapstructure:"enabled"`
+	Enabled        bool          `mapstructure:"enabled"`
+	Reconciliation CronJobConfig `mapstructure:"reconciliation"`
+}
+
+type SePayConfig struct {
+	Env              string        `mapstructure:"env"`
+	APIBaseURL       string        `mapstructure:"api_base_url"`
+	APIKey           string        `mapstructure:"api_key"`
+	WebhookSecret    string        `mapstructure:"webhook_secret"`
+	BankCode         string        `mapstructure:"bank_code"`
+	AccountNumber    string        `mapstructure:"account_number"`
+	PayCodePrefix    string        `mapstructure:"pay_code_prefix"`
+	PayCodeRandomLen int           `mapstructure:"pay_code_random_len"`
+	VietQRBaseURL    string        `mapstructure:"vietqr_base_url"`
+	VietQRTemplate   string        `mapstructure:"vietqr_template"`
+	BankMemoPrefix   string        `mapstructure:"bank_memo_prefix"`
+	WebhookMaxSkew   time.Duration `mapstructure:"webhook_max_skew"`
 }
 
 var App Config
@@ -227,6 +246,17 @@ func LoadConfig(path string) (*Config, error) {
 	_ = v.BindEnv("grpc_client.inventory_port", "INVENTORY_GRPC_PORT")
 	_ = v.BindEnv("grpc_client.event_host", "EVENT_GRPC_HOST")
 	_ = v.BindEnv("grpc_client.event_port", "EVENT_GRPC_PORT")
+	_ = v.BindEnv("grpc_client.order_host", "ORDER_GRPC_HOST")
+	_ = v.BindEnv("grpc_client.order_port", "ORDER_GRPC_PORT")
+	_ = v.BindEnv("sepay.env", "SEPAY_ENV")
+	_ = v.BindEnv("sepay.api_base_url", "SEPAY_API_BASE_URL")
+	_ = v.BindEnv("sepay.api_key", "SEPAY_API_KEY")
+	_ = v.BindEnv("sepay.webhook_secret", "SEPAY_WEBHOOK_SECRET")
+	_ = v.BindEnv("sepay.bank_code", "SEPAY_BANK_CODE")
+	_ = v.BindEnv("sepay.account_number", "SEPAY_ACCOUNT_NUMBER")
+	_ = v.BindEnv("sepay.pay_code_prefix", "SEPAY_PAYCODE_PREFIX")
+	_ = v.BindEnv("sepay.vietqr_template", "SEPAY_VIETQR_TEMPLATE")
+	_ = v.BindEnv("sepay.bank_memo_prefix", "SEPAY_BANK_MEMO_PREFIX")
 	_ = v.BindEnv("aws.region", "AWS_REGION")
 	_ = v.BindEnv("aws.access_key_id", "AWS_ACCESS_KEY_ID")
 	_ = v.BindEnv("aws.secret_access_key", "AWS_SECRET_ACCESS_KEY")

@@ -5,18 +5,23 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	grpcClient "github.com/TranVinhHien/ticket-date/be/common/grpc/client"
+	"github.com/TranVinhHien/ticket-date/be/common/grpc/interceptor"
 	pbEvent "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/event"
 	pbInventory "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/inventory"
+	pbOrder "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/order"
 	commonKafka "github.com/TranVinhHien/ticket-date/be/common/kafka"
 	"github.com/TranVinhHien/ticket-date/be/common/kafka/events"
 	_ "github.com/TranVinhHien/ticket-date/be/order-service/docs"
 	"github.com/rs/zerolog"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/cache"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/config"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/consumers"
@@ -150,7 +155,7 @@ func main() {
 			Brokers:      config.App.Kafka.Brokers,
 			ClientID:     config.App.Kafka.ClientID,
 			GroupID:      config.App.Kafka.GroupID,
-			Topics:       []string{events.EventInventoryReserved, events.EventInventoryReservationFailed},
+			Topics:       []string{events.EventInventoryReserved, events.EventInventoryReservationFailed, events.TopicPaymentEvents},
 			MaxRetries:   config.App.Kafka.MaxRetries,
 			RetryBackoff: config.App.Kafka.RetryBackoff,
 			DLQEnabled:   config.App.Kafka.DLQEnabled,
@@ -160,6 +165,7 @@ func main() {
 			log.Printf("Warning: failed to initialize Kafka consumer: %v", err)
 		} else {
 			consumers.RegisterInventoryEventHandlers(kafkaConsumer, orderService)
+			consumers.RegisterPaymentEventHandlers(kafkaConsumer, orderService)
 			consumerCtx, cancelConsumer := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer cancelConsumer()
 			if err := kafkaConsumer.Start(consumerCtx); err != nil {
@@ -192,6 +198,43 @@ func main() {
 
 	// Initialize handlers
 	orderHandler := handlers.NewOrderHandler(orderService)
+
+	// Start gRPC Server
+	if config.App.HttpServer.GRPCPort > 0 {
+		grpcAddr := fmt.Sprintf(":%d", config.App.HttpServer.GRPCPort)
+		lis, err := net.Listen("tcp", grpcAddr)
+		if err != nil {
+			log.Printf("Warning: failed to listen on gRPC port %d: %v", config.App.HttpServer.GRPCPort, err)
+		} else {
+			grpcServer := grpc.NewServer(
+				grpc.MaxConcurrentStreams(2048),
+				grpc.InitialWindowSize(1<<20),
+				grpc.InitialConnWindowSize(1<<21),
+				grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
+					MinTime:             10 * time.Second,
+					PermitWithoutStream: true,
+				}),
+				grpc.KeepaliveParams(keepalive.ServerParameters{
+					MaxConnectionIdle:     30 * time.Minute,
+					MaxConnectionAge:      2 * time.Hour,
+					MaxConnectionAgeGrace: 5 * time.Minute,
+					Time:                  2 * time.Minute,
+					Timeout:               20 * time.Second,
+				}),
+				grpc.ChainUnaryInterceptor(interceptor.DefaultServerUnaryInterceptors(nil)...),
+				grpc.ChainStreamInterceptor(interceptor.DefaultServerStreamInterceptors(nil)...),
+			)
+			pbOrder.RegisterOrderServiceServer(grpcServer, handlers.NewOrderGRPCHandler(orderService))
+
+			go func() {
+				log.Printf("gRPC server starting on %s", grpcAddr)
+				if err := grpcServer.Serve(lis); err != nil {
+					log.Printf("gRPC server stopped: %v", err)
+				}
+			}()
+			defer grpcServer.GracefulStop()
+		}
+	}
 
 	// Setup Router
 	r := router.SetupRouter(orderHandler)

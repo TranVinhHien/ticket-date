@@ -1,18 +1,32 @@
 package cron
 
 import (
-	commonKafka "github.com/TranVinhHien/ticket-date/be/common/kafka"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/config"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/providers"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/repository"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/services"
 )
 
 // NewConfiguredManager builds a cron Manager and registers all payment-service cron jobs.
-// Add new Job registrations here as new background jobs are introduced.
 func NewConfiguredManager(
-	_ config.CronConfig,
-	_ repository.PaymentRepository,
-	_ commonKafka.Producer,
+	cfg config.CronConfig,
+	repo repository.PaymentRepository,
+	registry *providers.Registry,
+	webhookService services.WebhookService,
 ) (*Manager, error) {
 	manager := NewManager()
+
+	if cfg.Reconciliation.Enabled {
+		if err := manager.Register(NewReconciliationJob(
+			cfg.Reconciliation.Interval,
+			"sepay",
+			repo,
+			registry,
+			webhookService,
+		)); err != nil {
+			return nil, err
+		}
+	}
+
 	return manager, nil
 }

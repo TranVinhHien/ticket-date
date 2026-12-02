@@ -16,7 +16,7 @@ WHERE id = $1;
 -- name: GetPaymentProviderByCode :one
 SELECT id, code, name, is_active, created_at, updated_at
 FROM payment_providers
-WHERE code = $1;
+WHERE LOWER(code) = LOWER($1);
 
 -- name: ListPaymentProviders :many
 SELECT id, code, name, is_active, created_at, updated_at

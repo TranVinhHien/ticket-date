@@ -696,3 +696,43 @@ func (q *Queries) MarkOrderFailed(ctx context.Context, arg MarkOrderFailedParams
 	)
 	return i, err
 }
+
+const markOrderPaid = `-- name: MarkOrderPaid :one
+UPDATE orders
+SET
+    status = 'PAID',
+    paid_at = $2,
+    updated_at = NOW()
+WHERE id = $1
+  AND status = 'RESERVED'
+  AND deleted_at IS NULL
+RETURNING id, user_id, order_code, total_amount, currency, status, expires_at, paid_at, created_by, created_at, updated_by, updated_at, deleted_by, deleted_at, message
+`
+
+type MarkOrderPaidParams struct {
+	ID     uuid.UUID  `json:"id"`
+	PaidAt *time.Time `json:"paid_at"`
+}
+
+func (q *Queries) MarkOrderPaid(ctx context.Context, arg MarkOrderPaidParams) (Order, error) {
+	row := q.db.QueryRow(ctx, markOrderPaid, arg.ID, arg.PaidAt)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.OrderCode,
+		&i.TotalAmount,
+		&i.Currency,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.PaidAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+		&i.DeletedBy,
+		&i.DeletedAt,
+		&i.Message,
+	)
+	return i, err
+}
