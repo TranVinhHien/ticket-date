@@ -6,8 +6,11 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 
+	"github.com/TranVinhHien/ticket-date/be/common/constants"
+	commonmw "github.com/TranVinhHien/ticket-date/be/common/middleware"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/handlers"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/handlers/dto"
+	"github.com/TranVinhHien/ticket-date/be/user-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/services"
 )
 
@@ -17,13 +20,26 @@ func SetupRouter(
 	authService *services.AuthService,
 	uploadHandler *handlers.UploadHandler,
 ) *gin.Engine {
-	r := gin.Default()
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(commonmw.RequestID())
+	r.Use(commonmw.AccessLogger(logging.L()))
 
 	// CORS configuration
 	r.Use(cors.New(cors.Config{
 		AllowOriginFunc:  func(origin string) bool { return true },
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID", "X-User-ID", "X-User-Email", "X-User-Roles"},
+		AllowHeaders: []string{
+			"Origin",
+			constants.HeaderContentType,
+			"Accept",
+			constants.HeaderAuthorization,
+			constants.HeaderRequestID,
+			constants.HeaderCorrelationID,
+			constants.HeaderUserID,
+			constants.HeaderUserEmail,
+			constants.HeaderUserRoles,
+		},
 		ExposeHeaders:    []string{"Content-Length"},
 		AllowCredentials: true,
 	}))

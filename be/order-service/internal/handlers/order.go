@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"errors"
-	"log"
 	"net/http"
 	"strings"
 
@@ -35,17 +34,14 @@ func NewOrderHandler(service services.OrderService) *OrderHandler {
 // @Failure 500 {object} dto.Response
 // @Router /api/v1/orders [post]
 func (h *OrderHandler) CreateOrder(c *gin.Context) {
-	log.Printf("[OrderHandler.CreateOrder] Received POST /api/v1/orders request from %s", c.ClientIP())
 	userID := middleware.GetUserID(c)
 	if userID == nil || *userID == uuid.Nil {
-		log.Printf("[OrderHandler.CreateOrder] Unauthorized: missing or invalid user ID")
 		respondError(c, http.StatusUnauthorized, errors.New("unauthorized: missing or invalid user id"))
 		return
 	}
 
 	var req dto.CreateOrderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		log.Printf("[OrderHandler.CreateOrder] Bad request JSON bind error: %v", err)
 		respondError(c, http.StatusBadRequest, err)
 		return
 	}
@@ -55,7 +51,6 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 
 	result, err := h.service.CreateOrder(c.Request.Context(), *userID, req)
 	if err != nil {
-		log.Printf("[OrderHandler.CreateOrder] Service returned error: %v", err)
 		switch {
 		case errors.Is(err, dto.ErrEmptyOrderItems),
 			errors.Is(err, dto.ErrInvalidQuantity),
@@ -75,7 +70,6 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 		return
 	}
 
-	log.Printf("[OrderHandler.CreateOrder] Responding 201 Created for order %s", result.OrderCode)
 	respond(c, http.StatusCreated, "order created successfully", result)
 }
 

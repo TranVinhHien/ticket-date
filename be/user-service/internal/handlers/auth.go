@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TranVinhHien/ticket-date/be/common/constants"
 	"github.com/TranVinhHien/ticket-date/be/common/middleware"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/handlers/dto"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/services"
@@ -175,12 +176,12 @@ func requestUserID(c *gin.Context) (uuid.UUID, bool) {
 func AuthMiddleware(authService *services.AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 1. Check Gateway injected headers first
-		if gatewayUserID := c.GetHeader("X-User-ID"); gatewayUserID != "" {
+		if gatewayUserID := c.GetHeader(constants.HeaderUserID); gatewayUserID != "" {
 			c.Set("user_id", gatewayUserID)
-			if email := c.GetHeader("X-User-Email"); email != "" {
+			if email := c.GetHeader(constants.HeaderUserEmail); email != "" {
 				c.Set("email", email)
 			}
-			if roles := c.GetHeader("X-User-Roles"); roles != "" {
+			if roles := c.GetHeader(constants.HeaderUserRoles); roles != "" {
 				c.Set("roles", roles)
 			}
 			c.Next()
@@ -188,7 +189,7 @@ func AuthMiddleware(authService *services.AuthService) gin.HandlerFunc {
 		}
 
 		// 2. Fallback to direct Bearer token validation if called directly
-		authHeader := c.GetHeader("Authorization")
+		authHeader := c.GetHeader(constants.HeaderAuthorization)
 		if authHeader == "" {
 			respondError(c, http.StatusUnauthorized, errors.New("authorization header or gateway context required"))
 			c.Abort()

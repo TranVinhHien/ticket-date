@@ -1,8 +1,10 @@
 package router
 
 import (
+	commonmw "github.com/TranVinhHien/ticket-date/be/common/middleware"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/handlers"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/handlers/dto"
+	"github.com/TranVinhHien/ticket-date/be/event-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/middleware"
 	"github.com/gin-gonic/gin"
 )
@@ -12,7 +14,10 @@ func SetupRouter(
 	venueHandler *handlers.VenueHandler,
 	eventHandler *handlers.EventHandler,
 ) *gin.Engine {
-	r := gin.Default()
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(commonmw.RequestID())
+	r.Use(commonmw.AccessLogger(logging.L()))
 
 	// Health check
 	r.GET("/health", func(c *gin.Context) {

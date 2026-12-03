@@ -10,7 +10,7 @@ http_server:
   allow_methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
   allow_headers: ["*"]
   mode: "debug"
-  log_level: "debug"
+  log_level: "info"
 
 grpc_client:
   event_host: localhost

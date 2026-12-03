@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	commonKafka "github.com/TranVinhHien/ticket-date/be/common/kafka"
 	"github.com/TranVinhHien/ticket-date/be/common/kafka/events"
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/database/db"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/handlers/dto"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/providers"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/repository"
 	"github.com/google/uuid"
@@ -107,8 +108,21 @@ func (s *webhookService) ProcessWebhook(
 	}
 
 	// Safe audit log (no memo/content, no holder name, masked account only)
-	log.Printf("[Webhook] Received provider=%s event_id=%s payment_code=%s amount=%d account=%s inbound=%v",
-		provider.Code, event.ProviderEventID, event.PaymentCode, event.Amount, event.MaskedAccount, event.IsInbound)
+	logging.L().Audit(ctx, commonlogger.AuditLogParams{
+		ActorID:    provider.Code,
+		Action:     "WEBHOOK_RECEIVED",
+		Resource:   "payment_webhook",
+		ResourceID: event.ProviderEventID,
+		Outcome:    "RECEIVED",
+		Message:    "Payment webhook received",
+		Metadata: commonlogger.Fields{
+			"provider":     provider.Code,
+			"payment_code": event.PaymentCode,
+			"amount":       event.Amount,
+			"account":      event.MaskedAccount,
+			"inbound":      event.IsInbound,
+		},
+	})
 
 	var (
 		accepted bool
@@ -243,7 +257,17 @@ func (s *webhookService) ConfirmInboundTransfer(
 		)
 		if envErr == nil {
 			if pubErr := s.kafkaProducer.Publish(context.Background(), events.TopicPaymentEvents, updated.OrderID.String(), env); pubErr != nil {
-				log.Printf("[Webhook] Warning: failed to publish PaymentSucceeded for order_id=%s: %v", updated.OrderID, pubErr)
+				logging.L().Warn(ctx, "Failed to publish PaymentSucceeded event", commonlogger.Fields{
+					"order_id": updated.OrderID.String(),
+					"error":    pubErr.Error(),
+				})
+			} else {
+				logging.L().BusinessEvent(ctx, "PAYMENT_SUCCEEDED", "Payment confirmed and event published", commonlogger.Fields{
+					"order_id":     updated.OrderID.String(),
+					"payment_code": code,
+					"amount":       updated.Amount,
+					"provider":     provider.Code,
+				})
 			}
 		}
 	}

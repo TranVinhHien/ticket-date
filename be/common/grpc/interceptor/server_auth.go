@@ -42,18 +42,18 @@ func StreamServerAuth() grpc.StreamServerInterceptor {
 func populateAuthContext(ctx context.Context) context.Context {
 	// User ID
 	if uid, ok := grpcContext.GetUserID(ctx); ok {
-		ctx = context.WithValue(ctx, constants.CtxKeyUserID, uid.String())
+		ctx = context.WithValue(ctx, constants.HeaderUserID, uid.String())
 		ctx = context.WithValue(ctx, "user_uuid", uid)
 	}
 
 	// Email
 	if email := grpcContext.GetUserEmail(ctx); email != "" {
-		ctx = context.WithValue(ctx, constants.CtxKeyUserEmail, email)
+		ctx = context.WithValue(ctx, constants.HeaderUserEmail, email)
 	}
 
 	// Roles
 	if roles := grpcContext.GetUserRoles(ctx); len(roles) > 0 {
-		ctx = context.WithValue(ctx, constants.CtxKeyUserRoles, roles)
+		ctx = context.WithValue(ctx, constants.HeaderUserRoles, roles)
 	}
 
 	return ctx

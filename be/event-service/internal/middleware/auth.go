@@ -25,13 +25,12 @@ func UserContextMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 1. Check Gateway injected headers
 		if gatewayUserID := strings.TrimSpace(c.GetHeader(constants.HeaderUserID)); gatewayUserID != "" {
-			c.Set(constants.CtxKeyUserID, gatewayUserID)
+			c.Set(constants.HeaderUserID, gatewayUserID)
 			if parsedUUID, err := uuid.Parse(gatewayUserID); err == nil {
 				c.Set("user_uuid", parsedUUID)
 			}
 			if email := strings.TrimSpace(c.GetHeader(constants.HeaderUserEmail)); email != "" {
-				c.Set(constants.CtxKeyUserEmail, email)
-				c.Set(constants.CtxKeyEmail, email)
+				c.Set(constants.HeaderUserEmail, email)
 			}
 			if rolesHeader := strings.TrimSpace(c.GetHeader(constants.HeaderUserRoles)); rolesHeader != "" {
 				var roleList []string
@@ -40,7 +39,7 @@ func UserContextMiddleware() gin.HandlerFunc {
 						roleList = append(roleList, tr)
 					}
 				}
-				c.Set(constants.CtxKeyUserRoles, roleList)
+				c.Set(constants.HeaderUserRoles, roleList)
 			}
 			c.Next()
 			return
@@ -61,10 +60,9 @@ func UserContextMiddleware() gin.HandlerFunc {
 
 				if err == nil && token.Valid {
 					if claims, ok := token.Claims.(*JWTClaims); ok {
-						c.Set(constants.CtxKeyUserID, claims.UserID.String())
+						c.Set(constants.HeaderUserID, claims.UserID.String())
 						c.Set("user_uuid", claims.UserID)
-						c.Set(constants.CtxKeyUserEmail, claims.Email)
-						c.Set(constants.CtxKeyEmail, claims.Email)
+						c.Set(constants.HeaderUserEmail, claims.Email)
 					}
 				}
 			}

@@ -11,10 +11,12 @@ import (
 const (
 	DefaultEnvelopeVersion = "v1"
 
-	HeaderEventID   = "x-event-id"
-	HeaderEventType = "x-event-type"
-	HeaderSource    = "x-source-service"
-	HeaderTraceID   = "x-trace-id"
+	HeaderEventID       = "x-event-id"
+	HeaderEventType     = "x-event-type"
+	HeaderSource        = "x-source-service"
+	HeaderTraceID       = "x-trace-id"
+	HeaderRequestID     = "x-request-id"
+	HeaderCorrelationID = "x-correlation-id"
 )
 
 // EventEnvelope is the standard JSON message wrapper shared across all services.

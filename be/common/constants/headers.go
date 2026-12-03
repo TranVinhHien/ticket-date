@@ -1,22 +1,14 @@
 package constants
 
-// Standard HTTP Header names used across microservices.
+// Standard HTTP Header and Context key names used across microservices.
 const (
 	HeaderRequestID     = "X-Request-ID"
+	HeaderCorrelationID = "X-Correlation-ID"
 	HeaderUserID        = "X-User-ID"
 	HeaderUserEmail     = "X-User-Email"
 	HeaderUserRoles     = "X-User-Roles"
 	HeaderAuthorization = "Authorization"
 	HeaderContentType   = "Content-Type"
-)
-
-// Gin and Context key names.
-const (
-	CtxKeyRequestID = "request_id"
-	CtxKeyUserID    = "user_id"
-	CtxKeyUserEmail = "user_email"
-	CtxKeyEmail     = "email"
-	CtxKeyUserRoles = "user_roles"
 )
 
 // Common role names.

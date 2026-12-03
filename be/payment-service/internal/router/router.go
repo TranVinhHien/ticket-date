@@ -9,9 +9,11 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 
+	commonmw "github.com/TranVinhHien/ticket-date/be/common/middleware"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/database"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/handlers"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/handlers/dto"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/middleware"
 )
 
@@ -21,7 +23,10 @@ func SetupRouter(
 	transactionHandler *handlers.PaymentTransactionHandler,
 	webhookHandler *handlers.WebhookHandler,
 ) *gin.Engine {
-	r := gin.Default()
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(commonmw.RequestID())
+	r.Use(commonmw.AccessLogger(logging.L()))
 
 	// Public provider webhook endpoints (authenticated via provider signature, not user JWT)
 	if webhookHandler != nil {

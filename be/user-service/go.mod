@@ -2,6 +2,8 @@ module github.com/TranVinhHien/ticket-date/be/user-service
 
 go 1.26.10
 
+replace github.com/TranVinhHien/ticket-date/be/common => ../common
+
 require (
 	github.com/TranVinhHien/ticket-date/be/common v0.0.0-20261113061828-7b1f12501263
 	github.com/aws/aws-sdk-go-v2 v1.48.0

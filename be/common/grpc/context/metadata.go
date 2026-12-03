@@ -12,10 +12,11 @@ import (
 
 // Standard gRPC metadata keys (lowercase according to HTTP/2 and gRPC specs).
 const (
-	MDKeyRequestID = "x-request-id"
-	MDKeyUserID    = "x-user-id"
-	MDKeyUserEmail = "x-user-email"
-	MDKeyUserRoles = "x-user-roles"
+	MDKeyRequestID     = "x-request-id"
+	MDKeyCorrelationID = "x-correlation-id"
+	MDKeyUserID        = "x-user-id"
+	MDKeyUserEmail     = "x-user-email"
+	MDKeyUserRoles     = "x-user-roles"
 )
 
 // FromGinContext extracts identity and request tracking information from a Gin context
@@ -24,17 +25,27 @@ func FromGinContext(c *gin.Context) context.Context {
 	ctx := c.Request.Context()
 	md := metadata.Pairs()
 
-	// 1. Request ID
-	reqID := c.GetString(constants.CtxKeyRequestID)
+	// 1. Request ID & Correlation ID
+	reqID := c.GetString(constants.HeaderRequestID)
 	if reqID == "" {
 		reqID = c.GetHeader(constants.HeaderRequestID)
 	}
 	if reqID != "" {
 		md.Set(MDKeyRequestID, reqID)
 	}
+	corrID := c.GetString(constants.HeaderCorrelationID)
+	if corrID == "" {
+		corrID = c.GetHeader(constants.HeaderCorrelationID)
+	}
+	if corrID == "" {
+		corrID = reqID
+	}
+	if corrID != "" {
+		md.Set(MDKeyCorrelationID, corrID)
+	}
 
 	// 2. User ID
-	userID := c.GetString(constants.CtxKeyUserID)
+	userID := c.GetString(constants.HeaderUserID)
 	if userID == "" {
 		userID = c.GetHeader(constants.HeaderUserID)
 	}
@@ -43,7 +54,7 @@ func FromGinContext(c *gin.Context) context.Context {
 	}
 
 	// 3. User Email
-	userEmail := c.GetString(constants.CtxKeyUserEmail)
+	userEmail := c.GetString(constants.HeaderUserEmail)
 	if userEmail == "" {
 		userEmail = c.GetHeader(constants.HeaderUserEmail)
 	}
@@ -53,7 +64,7 @@ func FromGinContext(c *gin.Context) context.Context {
 
 	// 4. User Roles
 	var roles []string
-	if val, exists := c.Get(constants.CtxKeyUserRoles); exists {
+	if val, exists := c.Get(constants.HeaderUserRoles); exists {
 		if r, ok := val.([]string); ok {
 			roles = r
 		}
@@ -91,12 +102,15 @@ func WithOutgoingMetadata(ctx context.Context, kv ...string) context.Context {
 }
 
 // PropagateContextToOutgoing copies standard identity and trace values from Go context
-// (CtxKeyRequestID, CtxKeyUserID, CtxKeyUserEmail, CtxKeyUserRoles) into outgoing gRPC metadata.
+// (HeaderRequestID, HeaderUserID, HeaderUserEmail, HeaderUserRoles) into outgoing gRPC metadata.
 func PropagateContextToOutgoing(ctx context.Context) context.Context {
 	pairs := make([]string, 0, 8)
 
 	if reqID := GetRequestID(ctx); reqID != "" {
 		pairs = append(pairs, MDKeyRequestID, reqID)
+	}
+	if corrID := GetCorrelationID(ctx); corrID != "" {
+		pairs = append(pairs, MDKeyCorrelationID, corrID)
 	}
 
 	if uidStr := GetUserIDString(ctx); uidStr != "" {
@@ -144,7 +158,7 @@ func ToOutgoingContext(ctx context.Context, keys ...string) context.Context {
 
 // GetRequestID extracts the Request ID from gRPC incoming metadata or Go context.
 func GetRequestID(ctx context.Context) string {
-	if val := ctx.Value(constants.CtxKeyRequestID); val != nil {
+	if val := ctx.Value(constants.HeaderRequestID); val != nil {
 		if id, ok := val.(string); ok && id != "" {
 			return id
 		}
@@ -154,17 +168,32 @@ func GetRequestID(ctx context.Context) string {
 		if values := md.Get(MDKeyRequestID); len(values) > 0 && values[0] != "" {
 			return values[0]
 		}
-		if values := md.Get("request_id"); len(values) > 0 && values[0] != "" {
-			return values[0]
-		}
 	}
 
 	return ""
 }
 
+// GetCorrelationID extracts the Correlation ID from gRPC incoming metadata or Go context,
+// falling back to GetRequestID if unset.
+func GetCorrelationID(ctx context.Context) string {
+	if val := ctx.Value(constants.HeaderCorrelationID); val != nil {
+		if id, ok := val.(string); ok && id != "" {
+			return id
+		}
+	}
+
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if values := md.Get(MDKeyCorrelationID); len(values) > 0 && values[0] != "" {
+			return values[0]
+		}
+	}
+
+	return GetRequestID(ctx)
+}
+
 // GetUserID extracts the user UUID from gRPC incoming metadata or Go context.
 func GetUserID(ctx context.Context) (uuid.UUID, bool) {
-	if val := ctx.Value(constants.CtxKeyUserID); val != nil {
+	if val := ctx.Value(constants.HeaderUserID); val != nil {
 		if uid, ok := val.(uuid.UUID); ok {
 			return uid, true
 		}
@@ -193,7 +222,7 @@ func GetUserIDString(ctx context.Context) string {
 		return uid.String()
 	}
 
-	if val := ctx.Value(constants.CtxKeyUserID); val != nil {
+	if val := ctx.Value(constants.HeaderUserID); val != nil {
 		if s, ok := val.(string); ok && s != "" {
 			return s
 		}
@@ -210,7 +239,7 @@ func GetUserIDString(ctx context.Context) string {
 
 // GetUserEmail extracts the user email from gRPC incoming metadata or Go context.
 func GetUserEmail(ctx context.Context) string {
-	if val := ctx.Value(constants.CtxKeyUserEmail); val != nil {
+	if val := ctx.Value(constants.HeaderUserEmail); val != nil {
 		if email, ok := val.(string); ok {
 			return email
 		}
@@ -227,7 +256,7 @@ func GetUserEmail(ctx context.Context) string {
 
 // GetUserRoles extracts user roles from gRPC incoming metadata or Go context.
 func GetUserRoles(ctx context.Context) []string {
-	if val := ctx.Value(constants.CtxKeyUserRoles); val != nil {
+	if val := ctx.Value(constants.HeaderUserRoles); val != nil {
 		if roles, ok := val.([]string); ok {
 			return roles
 		}

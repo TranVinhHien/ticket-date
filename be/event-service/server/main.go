@@ -1,24 +1,27 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
-	"log"
 	"net"
+	"os"
+	"time"
 
 	"github.com/TranVinhHien/ticket-date/be/common/cache"
 	"github.com/TranVinhHien/ticket-date/be/common/grpc/interceptor"
 	pbEvent "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/event"
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/config"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/database"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/database/migrations"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/handlers"
+	"github.com/TranVinhHien/ticket-date/be/event-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/repository"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/router"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/services"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
-	"time"
 )
 
 var confPath = flag.String("config", "", "Path to event service config yaml file")
@@ -28,9 +31,23 @@ func main() {
 	targetConfig := config.ResolveConfigFile(*confPath)
 	conf, err := config.LoadConfig(targetConfig)
 	if err != nil {
-		log.Fatalf("Invalid configuration: %v", err)
+		logging.L().Fatal(context.Background(), "CONFIG_LOAD_ERROR", err, "Invalid configuration")
 	}
 	config.App = *conf
+
+	env := os.Getenv("APP_ENV")
+	if env == "" {
+		env = "development"
+	}
+	stdLog := logging.Init(commonlogger.Config{
+		Service:     "event-service",
+		Environment: env,
+		Version:     "v1.0.0",
+		Level:       conf.HttpServer.LogLevel,
+		Pretty:      env == "development",
+		Async:       true,
+	})
+	defer logging.Close()
 
 	// Connect to database
 	database.Connect()
@@ -43,9 +60,9 @@ func main() {
 	db := database.GetDB()
 	err = database.Migrate(db, migrations.FS, ".")
 	if err != nil {
-		log.Fatalf("Failed to migrate database: %v", err)
+		stdLog.Fatal(context.Background(), "DB_MIGRATE_ERROR", err, "Failed to migrate database")
 	}
-	log.Println("Database migrated successfully")
+	stdLog.Info(context.Background(), "Database migrated successfully")
 
 	// Initialize repositories
 	organizerRepo := repository.NewOrganizerRepository(db)
@@ -82,7 +99,7 @@ func main() {
 	grpcAddr := fmt.Sprintf(":%d", config.App.HttpServer.GRPCPort)
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
-		log.Printf("Warning: failed to listen on gRPC port %d: %v", config.App.HttpServer.GRPCPort, err)
+		stdLog.Warn(context.Background(), "Failed to listen on gRPC port", commonlogger.Fields{"port": config.App.HttpServer.GRPCPort, "error": err.Error()})
 	} else {
 		grpcServer := grpc.NewServer(
 			grpc.MaxConcurrentStreams(2048),
@@ -99,15 +116,15 @@ func main() {
 				Time:                  2 * time.Minute,
 				Timeout:               20 * time.Second,
 			}),
-			grpc.ChainUnaryInterceptor(interceptor.DefaultServerUnaryInterceptors(nil)...),
-			grpc.ChainStreamInterceptor(interceptor.DefaultServerStreamInterceptors(nil)...),
+			grpc.ChainUnaryInterceptor(interceptor.DefaultServerUnaryInterceptors(stdLog.Zerolog())...),
+			grpc.ChainStreamInterceptor(interceptor.DefaultServerStreamInterceptors(stdLog.Zerolog())...),
 		)
 		pbEvent.RegisterEventServiceServer(grpcServer, handlers.NewEventGRPCHandler(eventService))
 
 		go func() {
-			log.Printf("Event gRPC server starting on %s", grpcAddr)
+			stdLog.Info(context.Background(), "Event gRPC server starting", commonlogger.Fields{"address": grpcAddr})
 			if err := grpcServer.Serve(lis); err != nil {
-				log.Printf("Event gRPC server stopped: %v", err)
+				stdLog.Error(context.Background(), "GRPC_SERVER_STOPPED", err, "Event gRPC server stopped")
 			}
 		}()
 		defer grpcServer.GracefulStop()
@@ -118,8 +135,8 @@ func main() {
 
 	// Start server
 	address := fmt.Sprintf(":%d", config.App.HttpServer.Port)
-	log.Printf("Event server starting on %s", address)
+	stdLog.Info(context.Background(), "Event server starting", commonlogger.Fields{"address": address})
 	if err := r.Run(address); err != nil {
-		log.Fatalf("Server stopped: %v", err)
+		stdLog.Fatal(context.Background(), "SERVER_STOPPED", err, "Server stopped")
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
 	"os"
 	"os/signal"
 	"syscall"
@@ -13,17 +12,18 @@ import (
 	grpcClient "github.com/TranVinhHien/ticket-date/be/common/grpc/client"
 	pbOrder "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/order"
 	commonKafka "github.com/TranVinhHien/ticket-date/be/common/kafka"
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	_ "github.com/TranVinhHien/ticket-date/be/payment-service/docs"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/config"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/cron"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/database"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/database/migrations"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/handlers"
+	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/providers"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/repository"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/router"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/services"
-	"github.com/rs/zerolog"
 )
 
 var confPath = flag.String("config", "", "Path to payment service config yaml file")
@@ -47,9 +47,23 @@ func main() {
 	targetConfig := config.ResolveConfigFile(*confPath)
 	conf, err := config.LoadConfig(targetConfig)
 	if err != nil {
-		log.Fatalf("Invalid configuration: %v", err)
+		logging.L().Fatal(context.Background(), "CONFIG_LOAD_ERROR", err, "Invalid configuration")
 	}
 	config.App = *conf
+
+	env := os.Getenv("APP_ENV")
+	if env == "" {
+		env = "development"
+	}
+	stdLog := logging.Init(commonlogger.Config{
+		Service:     "payment-service",
+		Environment: env,
+		Version:     "v1.0.0",
+		Level:       conf.HttpServer.LogLevel,
+		Pretty:      env == "development",
+		Async:       true,
+	})
+	defer logging.Close()
 
 	// Connect to database (pgxpool)
 	database.Connect()
@@ -62,9 +76,9 @@ func main() {
 	pool := database.GetPool()
 	err = database.Migrate(pool, migrations.FS, ".")
 	if err != nil {
-		log.Fatalf("Failed to migrate database: %v", err)
+		stdLog.Fatal(context.Background(), "DB_MIGRATE_ERROR", err, "Failed to migrate database")
 	}
-	fmt.Println("Database migrated successfully")
+	stdLog.Info(context.Background(), "Database migrated successfully")
 
 	// Initialize repositories
 	paymentRepo := repository.NewPaymentRepository(pool)
@@ -80,7 +94,7 @@ func main() {
 			grpcClient.WithInsecure(),
 		)
 		if err != nil {
-			log.Printf("Warning: failed to connect to order gRPC server at %s: %v", orderAddr, err)
+			stdLog.Warn(context.Background(), "Failed to connect to order gRPC server", commonlogger.Fields{"addr": orderAddr, "error": err.Error()})
 		} else {
 			defer orderPool.Close()
 			orderClient = pbOrder.NewOrderServiceClient(orderPool)
@@ -90,7 +104,7 @@ func main() {
 	// Initialize Kafka producer if brokers are configured
 	var kafkaProducer commonKafka.Producer
 	if len(config.App.Kafka.Brokers) > 0 {
-		zlog := zerolog.New(os.Stdout).With().Timestamp().Str("service", config.App.App.Name).Logger()
+		zlog := *stdLog.Zerolog()
 		kafkaProducer, err = commonKafka.NewProducer(commonKafka.ProducerConfig{
 			Brokers:            config.App.Kafka.Brokers,
 			ClientID:           config.App.Kafka.ClientID,
@@ -101,7 +115,7 @@ func main() {
 			AllowAutoTopic:     config.App.Kafka.AllowAutoTopic,
 		}, zlog)
 		if err != nil {
-			log.Printf("Warning: failed to initialize Kafka producer: %v", err)
+			stdLog.Warn(context.Background(), "Failed to initialize Kafka producer", commonlogger.Fields{"error": err.Error()})
 		} else {
 			defer func() {
 				closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -133,7 +147,7 @@ func main() {
 			webhookService,
 		)
 		if err != nil {
-			log.Fatalf("Failed to initialize cron manager: %v", err)
+			stdLog.Fatal(context.Background(), "CRON_INIT_ERROR", err, "Failed to initialize cron manager")
 		}
 		cronCtx, cancelCron := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancelCron()
@@ -151,8 +165,8 @@ func main() {
 
 	// Start server
 	address := fmt.Sprintf(":%d", config.App.HttpServer.Port)
-	log.Printf("Server starting on %s", address)
+	stdLog.Info(context.Background(), "Payment server starting", commonlogger.Fields{"address": address})
 	if err := r.Run(address); err != nil {
-		log.Fatalf("Server stopped: %v", err)
+		stdLog.Fatal(context.Background(), "SERVER_STOPPED", err, "Server stopped")
 	}
 }

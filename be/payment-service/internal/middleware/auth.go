@@ -1,16 +1,15 @@
 package middleware
 
 import (
+	"github.com/TranVinhHien/ticket-date/be/common/constants"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
-const HeaderUserID = "X-User-ID"
-
 // GatewayAuthMiddleware reads the X-User-ID header passed by the API Gateway.
 func GatewayAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		userIDStr := c.GetHeader(HeaderUserID)
+		userIDStr := c.GetHeader(constants.HeaderUserID)
 		if userIDStr != "" {
 			if id, err := uuid.Parse(userIDStr); err == nil {
 				c.Set("user_id", id)

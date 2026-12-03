@@ -18,14 +18,14 @@ func UserContextMiddleware() gin.HandlerFunc {
 		rolesHeader := strings.TrimSpace(c.GetHeader(constants.HeaderUserRoles))
 
 		if userIDStr != "" {
-			c.Set(constants.CtxKeyUserID, userIDStr)
+			c.Set(constants.HeaderUserID, userIDStr)
 			if parsedUUID, err := uuid.Parse(userIDStr); err == nil {
 				c.Set("user_uuid", parsedUUID)
 			}
 		}
 
 		if email != "" {
-			c.Set(constants.CtxKeyUserEmail, email)
+			c.Set(constants.HeaderUserEmail, email)
 		}
 
 		var roles []string
@@ -41,7 +41,7 @@ func UserContextMiddleware() gin.HandlerFunc {
 		if len(roles) == 0 && userIDStr != "" {
 			roles = []string{constants.RoleUser}
 		}
-		c.Set(constants.CtxKeyUserRoles, roles)
+		c.Set(constants.HeaderUserRoles, roles)
 
 		c.Next()
 	}
@@ -55,7 +55,7 @@ func GetUserID(c *gin.Context) (uuid.UUID, bool) {
 		}
 	}
 
-	if val, exists := c.Get(constants.CtxKeyUserID); exists {
+	if val, exists := c.Get(constants.HeaderUserID); exists {
 		if uidStr, ok := val.(string); ok {
 			if uid, err := uuid.Parse(uidStr); err == nil {
 				return uid, true
@@ -84,7 +84,7 @@ func MustGetUserID(c *gin.Context) uuid.UUID {
 
 // GetUserEmail retrieves the authenticated User's email from the Gin context.
 func GetUserEmail(c *gin.Context) string {
-	if val, exists := c.Get(constants.CtxKeyUserEmail); exists {
+	if val, exists := c.Get(constants.HeaderUserEmail); exists {
 		if email, ok := val.(string); ok {
 			return email
 		}
@@ -94,7 +94,7 @@ func GetUserEmail(c *gin.Context) string {
 
 // GetUserRoles retrieves the list of user roles from the Gin context.
 func GetUserRoles(c *gin.Context) []string {
-	if val, exists := c.Get(constants.CtxKeyUserRoles); exists {
+	if val, exists := c.Get(constants.HeaderUserRoles); exists {
 		if roles, ok := val.([]string); ok {
 			return roles
 		}

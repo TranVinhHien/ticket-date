@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/TranVinhHien/ticket-date/be/common/constants"
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -36,17 +37,24 @@ func UnaryServerLogging(logger *zerolog.Logger) grpc.UnaryServerInterceptor {
 			clientIP = p.Addr.String()
 		}
 
-		reqID, _ := ctx.Value(constants.CtxKeyRequestID).(string)
-		userID, _ := ctx.Value(constants.CtxKeyUserID).(string)
+		reqID, _ := ctx.Value(constants.HeaderRequestID).(string)
+		corrID, _ := ctx.Value(constants.HeaderCorrelationID).(string)
+		if corrID == "" {
+			corrID = reqID
+		}
+		userID, _ := ctx.Value(constants.HeaderUserID).(string)
 
 		event.
-			Str("method", info.FullMethod).
+			Str(commonlogger.FieldLogType, string(commonlogger.LogTypeAccess)).
+			Str(commonlogger.FieldProtocol, commonlogger.ProtocolGRPC).
+			Str(commonlogger.FieldMethod, info.FullMethod).
 			Str("code", code.String()).
 			Uint32("code_num", uint32(code)).
-			Dur("latency", latency).
-			Str("ip", clientIP).
-			Str("request_id", reqID).
-			Str("user_id", userID)
+			Int64(commonlogger.FieldDurationMS, latency.Milliseconds()).
+			Str(commonlogger.FieldClientIP, clientIP).
+			Str(commonlogger.FieldRequestID, reqID).
+			Str(commonlogger.FieldCorrelationID, corrID).
+			Str(commonlogger.FieldUserID, userID)
 
 		if err != nil {
 			event.Err(err).Msg("gRPC Server Error")
@@ -83,17 +91,24 @@ func StreamServerLogging(logger *zerolog.Logger) grpc.StreamServerInterceptor {
 			clientIP = p.Addr.String()
 		}
 
-		reqID, _ := ctx.Value(constants.CtxKeyRequestID).(string)
-		userID, _ := ctx.Value(constants.CtxKeyUserID).(string)
+		reqID, _ := ctx.Value(constants.HeaderRequestID).(string)
+		corrID, _ := ctx.Value(constants.HeaderCorrelationID).(string)
+		if corrID == "" {
+			corrID = reqID
+		}
+		userID, _ := ctx.Value(constants.HeaderUserID).(string)
 
 		event.
-			Str("method", info.FullMethod).
+			Str(commonlogger.FieldLogType, string(commonlogger.LogTypeAccess)).
+			Str(commonlogger.FieldProtocol, commonlogger.ProtocolGRPC).
+			Str(commonlogger.FieldMethod, info.FullMethod).
 			Str("code", code.String()).
 			Uint32("code_num", uint32(code)).
-			Dur("latency", latency).
-			Str("ip", clientIP).
-			Str("request_id", reqID).
-			Str("user_id", userID)
+			Int64(commonlogger.FieldDurationMS, latency.Milliseconds()).
+			Str(commonlogger.FieldClientIP, clientIP).
+			Str(commonlogger.FieldRequestID, reqID).
+			Str(commonlogger.FieldCorrelationID, corrID).
+			Str(commonlogger.FieldUserID, userID)
 
 		if err != nil {
 			event.Err(err).Msg("gRPC Stream Server Error")

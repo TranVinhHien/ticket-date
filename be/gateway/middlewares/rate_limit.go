@@ -187,7 +187,7 @@ func (l *RateLimiter) Middleware() gin.HandlerFunc {
 }
 
 func clientRateKey(c *gin.Context) string {
-	if userID := c.GetString(constants.CtxKeyUserID); userID != "" {
+	if userID := c.GetHeader(constants.HeaderUserID); userID != "" {
 		return "user:" + userID
 	}
 	return "ip:" + c.ClientIP()

@@ -72,6 +72,9 @@ func (c *Client) FromGinContext(ctx *gin.Context) *Client {
 		if reqID := ctx.GetHeader(constants.HeaderRequestID); reqID != "" {
 			scoped.defaultHeaders[constants.HeaderRequestID] = reqID
 		}
+		if corrID := ctx.GetHeader(constants.HeaderCorrelationID); corrID != "" {
+			scoped.defaultHeaders[constants.HeaderCorrelationID] = corrID
+		}
 		if userID := ctx.GetHeader(constants.HeaderUserID); userID != "" {
 			scoped.defaultHeaders[constants.HeaderUserID] = userID
 		}

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -15,10 +14,12 @@ import (
 	pbEvent "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/event"
 	pbInventory "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/inventory"
 	"github.com/TranVinhHien/ticket-date/be/common/kafka/events"
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/cache"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/config"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/database/db"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/handlers/dto"
+	"github.com/TranVinhHien/ticket-date/be/order-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/repository"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -111,21 +112,21 @@ func generateOrderCode() string {
 }
 
 func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dto.CreateOrderRequest) (*dto.OrderResponse, error) {
-	log.Printf("[OrderService.CreateOrder] Start creating order: userID=%s, rawItemsCount=%d, requestedCurrency=%q", userID, len(req.Items), req.Currency)
+	logging.L().Debug(ctx, "Start creating order", commonlogger.Fields{"user_id": userID.String(), "items_count": len(req.Items), "currency": req.Currency})
 
 	if userID == uuid.Nil {
-		log.Printf("[OrderService.CreateOrder] Validation failed: invalid user ID (nil)")
+		logging.L().Warn(ctx, "CreateOrder validation failed: invalid user ID")
 		return nil, dto.ErrInvalidUserID
 	}
 
 	if len(req.Items) == 0 {
-		log.Printf("[OrderService.CreateOrder] Validation failed: empty order items")
+		logging.L().Warn(ctx, "CreateOrder validation failed: empty order items")
 		return nil, dto.ErrEmptyOrderItems
 	}
 
 	idempotencyKey := strings.TrimSpace(req.IdempotencyKey)
 	if len(idempotencyKey) > s.maxIdempotencyKeyLen() {
-		log.Printf("[OrderService.CreateOrder] Validation failed: idempotency key exceeds %d chars", s.maxIdempotencyKeyLen())
+		logging.L().Warn(ctx, "CreateOrder validation failed: idempotency key too long", commonlogger.Fields{"max_len": s.maxIdempotencyKeyLen()})
 		return nil, dto.ErrInvalidIdempotencyKey
 	}
 
@@ -135,11 +136,9 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 
 	for _, item := range req.Items {
 		if item.TicketTypeID == uuid.Nil {
-			log.Printf("[OrderService.CreateOrder] Validation failed: ticket_type_id is nil")
 			return nil, dto.ErrTicketTypeNotFound
 		}
 		if item.Quantity <= 0 {
-			log.Printf("[OrderService.CreateOrder] Validation failed: invalid quantity %d for ticket %s", item.Quantity, item.TicketTypeID)
 			return nil, dto.ErrInvalidQuantity
 		}
 		if _, exists := mergedQuantities[item.TicketTypeID]; !exists {
@@ -156,12 +155,10 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 			return nil, err
 		}
 		if replayed != nil {
-			log.Printf("[OrderService.CreateOrder] Replaying existing order for userID=%s, idempotencyKey=%q, orderID=%s", userID, idempotencyKey, replayed.ID)
+			logging.L().Info(ctx, "Replaying existing order for idempotency key", commonlogger.Fields{"order_id": replayed.ID.String()})
 			return replayed, nil
 		}
 	}
-
-	log.Printf("[OrderService.CreateOrder] Merged items into %d unique ticket types: %+v", len(uniqueTicketTypeIDs), mergedQuantities)
 
 	// Fetch ticket types details from Event Service via gRPC
 	ticketMap := make(map[uuid.UUID]*pbEvent.TicketTypeDetail)
@@ -171,20 +168,18 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 			idStrs[i] = id.String()
 		}
 
-		log.Printf("[OrderService.CreateOrder] Fetching ticket types from EventService via gRPC: ids=%v", idStrs)
 		eventResp, err := s.eventClient.GetTicketTypes(ctx, &pbEvent.GetTicketTypesRequest{
 			TicketTypeIds: idStrs,
 		})
 		if err != nil {
-			log.Printf("[OrderService.CreateOrder] Error calling EventService.GetTicketTypes: %v", err)
+			logging.L().Error(ctx, "EVENT_GRPC_ERROR", err, "Failed to call EventService.GetTicketTypes")
 			return nil, fmt.Errorf("failed to fetch ticket types from event service: %w", err)
 		}
 		if eventResp == nil {
-			log.Printf("[OrderService.CreateOrder] EventService returned nil response")
+			logging.L().Error(ctx, "EVENT_GRPC_ERROR", errors.New("nil response"), "EventService returned nil response")
 			return nil, fmt.Errorf("event service returned nil response")
 		}
 
-		log.Printf("[OrderService.CreateOrder] Received %d ticket types from EventService", len(eventResp.TicketTypes))
 		for _, tt := range eventResp.TicketTypes {
 			id, err := uuid.Parse(tt.Id)
 			if err == nil {
@@ -196,16 +191,16 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 		for _, id := range uniqueTicketTypeIDs {
 			tt, exists := ticketMap[id]
 			if !exists || tt == nil {
-				log.Printf("[OrderService.CreateOrder] Ticket type not found in EventService: id=%s", id)
+				logging.L().Warn(ctx, "Ticket type not found in EventService", commonlogger.Fields{"ticket_type_id": id.String()})
 				return nil, fmt.Errorf("%w: %s", dto.ErrTicketTypeNotFound, id.String())
 			}
 			if tt.Price < 0 {
-				log.Printf("[OrderService.CreateOrder] Invalid negative unit price (%d) for ticket: %s", tt.Price, id)
+				logging.L().Warn(ctx, "Invalid negative unit price", commonlogger.Fields{"ticket_type_id": id.String(), "price": tt.Price})
 				return nil, dto.ErrInvalidUnitPrice
 			}
 		}
 	} else {
-		log.Printf("[OrderService.CreateOrder] Error: EventService client not initialized")
+		logging.L().Error(ctx, "GRPC_CLIENT_MISSING", errors.New("eventClient is nil"), "EventService client not initialized")
 		return nil, errors.New("event service client not available")
 	}
 
@@ -227,8 +222,6 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 		totalAmount += subtotal
 	}
 
-	log.Printf("[OrderService.CreateOrder] Total amount calculated: %d %s across %d ticket types", totalAmount, currency, len(uniqueTicketTypeIDs))
-
 	// Deduct stock via Inventory Service gRPC
 	var restoreItems []*pbInventory.RestoreItem
 	if s.inventoryClient != nil {
@@ -246,27 +239,25 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 			}
 		}
 
-		log.Printf("[OrderService.CreateOrder] Deducting stock via InventoryService gRPC: itemsCount=%d", len(deductItems))
 		resp, err := s.inventoryClient.DeductStock(ctx, &pbInventory.DeductStockRequest{
 			Items: deductItems,
 		})
 		if err != nil {
 			if isInsufficient, id := grpcErrors.IsInsufficientStock(err); isInsufficient {
-				log.Printf("[OrderService.CreateOrder] Insufficient stock error from InventoryService: ticket_type_id=%s, msg=%s", id, grpcErrors.Message(err))
+				logging.L().Warn(ctx, "Insufficient stock from InventoryService", commonlogger.Fields{"ticket_type_id": id})
 				return nil, fmt.Errorf("%w: %s (ticket_type_id: %s)", dto.ErrInsufficientStock, grpcErrors.Message(err), id)
 			}
 			if status.Code(err) == codes.InvalidArgument {
-				log.Printf("[OrderService.CreateOrder] Invalid argument error from InventoryService: msg=%s", grpcErrors.Message(err))
+				logging.L().Warn(ctx, "Invalid argument from InventoryService", commonlogger.Fields{"detail": grpcErrors.Message(err)})
 				return nil, fmt.Errorf("%w: %s", dto.ErrInvalidQuantity, grpcErrors.Message(err))
 			}
-			log.Printf("[OrderService.CreateOrder] Failed to deduct inventory: %v", err)
+			logging.L().Error(ctx, "INVENTORY_GRPC_ERROR", err, "Failed to deduct inventory")
 			return nil, fmt.Errorf("failed to deduct inventory: %w", err)
 		}
 		if resp == nil || !resp.Success {
-			log.Printf("[OrderService.CreateOrder] Inventory deduction unconfirmed by service")
+			logging.L().Warn(ctx, "Inventory deduction unconfirmed by service")
 			return nil, fmt.Errorf("%w: stock deduction unconfirmed", dto.ErrInsufficientStock)
 		}
-		log.Printf("[OrderService.CreateOrder] Stock deduction confirmed successfully by InventoryService")
 	}
 
 	orderCode := generateOrderCode()
@@ -274,7 +265,6 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 
 	var finalResp *dto.OrderResponse
 
-	log.Printf("[OrderService.CreateOrder] Beginning DB transaction for orderID=%s, orderCode=%s", orderID, orderCode)
 	err := s.repo.ExecTx(ctx, func(q *db.Queries) error {
 		// 1. Insert order
 		createdOrder, err := q.CreateOrder(ctx, db.CreateOrderParams{
@@ -289,7 +279,6 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 			CreatedBy:   &userID,
 		})
 		if err != nil {
-			log.Printf("[OrderService.CreateOrder] DB error creating order: %v", err)
 			return fmt.Errorf("create order: %w", err)
 		}
 
@@ -313,7 +302,6 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 				CreatedBy:      &userID,
 			})
 			if err != nil {
-				log.Printf("[OrderService.CreateOrder] DB error creating order item for ticket %s: %v", id, err)
 				return fmt.Errorf("create order item: %w", err)
 			}
 
@@ -348,7 +336,6 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 
 		payloadBytes, err := json.Marshal(orderPayload)
 		if err != nil {
-			log.Printf("[OrderService.CreateOrder] Marshal error outbox payload: %v", err)
 			return fmt.Errorf("marshal order outbox payload: %w", err)
 		}
 
@@ -360,7 +347,6 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 			Status:      0,
 		})
 		if err != nil {
-			log.Printf("[OrderService.CreateOrder] DB error creating outbox event: %v", err)
 			return fmt.Errorf("create outbox event: %w", err)
 		}
 
@@ -369,13 +355,18 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 	})
 
 	if err != nil {
-		log.Printf("[OrderService.CreateOrder] Transaction failed: %v", err)
+		logging.L().Error(ctx, "ORDER_CREATE_ERROR", err, "Order DB transaction failed", commonlogger.Fields{"order_id": orderID.String(), "order_code": orderCode})
 		s.compensateDeductedStock(ctx, restoreItems)
 		s.releaseIdempotencyKey(ctx, userID, idempotencyKey, orderID)
 		return nil, err
 	}
 
-	log.Printf("[OrderService.CreateOrder] Order created successfully: orderCode=%s, orderID=%s, totalAmount=%d %s", orderCode, orderID, totalAmount, currency)
+	logging.L().BusinessEvent(ctx, "ORDER_CREATED", "Order created successfully", commonlogger.Fields{
+		"order_id":     orderID.String(),
+		"order_code":   orderCode,
+		"total_amount": totalAmount,
+		"currency":     currency,
+	})
 	return finalResp, nil
 }
 
@@ -416,7 +407,7 @@ func (s *orderService) releaseIdempotencyKey(ctx context.Context, userID uuid.UU
 		Key:     key,
 		OrderID: orderID,
 	}); err != nil {
-		log.Printf("[OrderService.CreateOrder] Warning: failed to release idempotency key=%q: %v", key, err)
+		logging.L().Warn(ctx, "Failed to release idempotency key", commonlogger.Fields{"order_id": orderID.String(), "error": err.Error()})
 	}
 }
 
@@ -430,30 +421,28 @@ func (s *orderService) compensateDeductedStock(ctx context.Context, items []*pbI
 	compensateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.compensateTTL())
 	defer cancel()
 
-	log.Printf("[OrderService.CreateOrder] Compensating deducted stock via InventoryService.RestoreStock: itemsCount=%d", len(items))
+	logging.L().Info(compensateCtx, "Compensating deducted stock via InventoryService", commonlogger.Fields{"items_count": len(items)})
 	resp, err := s.inventoryClient.RestoreStock(compensateCtx, &pbInventory.RestoreStockRequest{
 		Items: items,
 	})
 	if err != nil || resp == nil || !resp.Success {
-		log.Printf("[OrderService.CreateOrder] CRITICAL: failed to restore stock after DB transaction failure: err=%v, resp=%+v", err, resp)
+		logging.L().Error(compensateCtx, "COMPENSATION_ERROR", err, "Failed to restore stock after DB transaction failure")
 		return
 	}
-	log.Printf("[OrderService.CreateOrder] Successfully compensated stock for %d ticket types", len(items))
+	logging.L().Info(compensateCtx, "Successfully compensated stock", commonlogger.Fields{"items_count": len(items)})
 }
 
 func (s *orderService) GetOrderByID(ctx context.Context, id uuid.UUID) (*dto.OrderResponse, error) {
-	log.Printf("[OrderService.GetOrderByID] Querying order by id=%s", id)
 	queries := s.repo.Queries()
 
 	order, err := queries.GetOrderByID(ctx, id)
 	if err != nil {
-		log.Printf("[OrderService.GetOrderByID] Order not found for id=%s: %v", id, err)
 		return nil, dto.ErrOrderNotFound
 	}
 
 	items, err := queries.GetOrderItemsByOrderID(ctx, id)
 	if err != nil {
-		log.Printf("[OrderService.GetOrderByID] Error querying order items for id=%s: %v", id, err)
+		logging.L().Error(ctx, "DB_QUERY_ERROR", err, "Failed to query order items", commonlogger.Fields{"order_id": id.String()})
 		return nil, fmt.Errorf("get order items: %w", err)
 	}
 
@@ -472,7 +461,6 @@ func (s *orderService) GetOrderByID(ctx context.Context, id uuid.UUID) (*dto.Ord
 		})
 	}
 
-	log.Printf("[OrderService.GetOrderByID] Retrieved order %s with %d items", order.OrderCode, len(itemResponses))
 	return &dto.OrderResponse{
 		ID:          order.ID,
 		UserID:      order.UserID,
@@ -519,7 +507,7 @@ func (s *orderService) ListMyOrders(ctx context.Context, userID uuid.UUID, page,
 
 	total, err := queries.CountOrdersByUserID(ctx, userID)
 	if err != nil {
-		log.Printf("[OrderService.ListMyOrders] Error counting orders for user %s: %v", userID, err)
+		logging.L().Error(ctx, "DB_QUERY_ERROR", err, "Failed to count user orders")
 		return nil, 0, fmt.Errorf("count orders: %w", err)
 	}
 
@@ -533,7 +521,7 @@ func (s *orderService) ListMyOrders(ctx context.Context, userID uuid.UUID, page,
 		Offset: int32(offset),
 	})
 	if err != nil {
-		log.Printf("[OrderService.ListMyOrders] Error querying orders for user %s: %v", userID, err)
+		logging.L().Error(ctx, "DB_QUERY_ERROR", err, "Failed to list user orders")
 		return nil, 0, fmt.Errorf("list orders: %w", err)
 	}
 
@@ -541,7 +529,7 @@ func (s *orderService) ListMyOrders(ctx context.Context, userID uuid.UUID, page,
 	for i, order := range orders {
 		items, err := queries.GetOrderItemsByOrderID(ctx, order.ID)
 		if err != nil {
-			log.Printf("[OrderService.ListMyOrders] Error querying order items for order %s: %v", order.ID, err)
+			logging.L().Error(ctx, "DB_QUERY_ERROR", err, "Failed to query order items", commonlogger.Fields{"order_id": order.ID.String()})
 			return nil, 0, fmt.Errorf("get order items: %w", err)
 		}
 
@@ -591,15 +579,20 @@ func (s *orderService) HandleInventoryReserved(ctx context.Context, eventID stri
 	updated, err := s.repo.Queries().MarkOrderReserved(ctx, payload.OrderID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			log.Printf("[OrderService.HandleInventoryReserved] Skipped update (order not found or not PENDING): order_id=%s event_id=%s",
-				payload.OrderID, eventID)
+			logging.L().Debug(ctx, "Skipped HandleInventoryReserved (order not found or not PENDING)", commonlogger.Fields{
+				"order_id": payload.OrderID.String(),
+				"event_id": eventID,
+			})
 			return nil
 		}
 		return fmt.Errorf("mark order RESERVED order_id=%s: %w", payload.OrderID, err)
 	}
 
-	log.Printf("[OrderService.HandleInventoryReserved] Order updated to %s: order_id=%s event_id=%s",
-		updated.Status, updated.ID, eventID)
+	logging.L().BusinessEvent(ctx, "ORDER_RESERVED", "Order status updated to RESERVED", commonlogger.Fields{
+		"order_id": updated.ID.String(),
+		"status":   updated.Status,
+		"event_id": eventID,
+	})
 	return nil
 }
 
@@ -624,15 +617,21 @@ func (s *orderService) HandleInventoryReservationFailed(ctx context.Context, eve
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			log.Printf("[OrderService.HandleInventoryReservationFailed] Skipped update (order not found or not PENDING): order_id=%s event_id=%s",
-				payload.OrderID, eventID)
+			logging.L().Debug(ctx, "Skipped HandleInventoryReservationFailed (order not found or not PENDING)", commonlogger.Fields{
+				"order_id": payload.OrderID.String(),
+				"event_id": eventID,
+			})
 			return nil
 		}
 		return fmt.Errorf("mark order FAILED order_id=%s: %w", payload.OrderID, err)
 	}
 
-	log.Printf("[OrderService.HandleInventoryReservationFailed] Order updated to %s: order_id=%s event_id=%s message=%q",
-		updated.Status, updated.ID, eventID, msg)
+	logging.L().BusinessEvent(ctx, "ORDER_RESERVATION_FAILED", "Order status updated to FAILED", commonlogger.Fields{
+		"order_id": updated.ID.String(),
+		"status":   updated.Status,
+		"event_id": eventID,
+		"reason":   msg,
+	})
 	return nil
 }
 
@@ -656,14 +655,19 @@ func (s *orderService) HandlePaymentSucceeded(ctx context.Context, eventID strin
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			log.Printf("[OrderService.HandlePaymentSucceeded] Skipped update (order not found or not RESERVED): order_id=%s event_id=%s",
-				payload.OrderID, eventID)
+			logging.L().Debug(ctx, "Skipped HandlePaymentSucceeded (order not found or not RESERVED)", commonlogger.Fields{
+				"order_id": payload.OrderID.String(),
+				"event_id": eventID,
+			})
 			return nil
 		}
 		return fmt.Errorf("mark order PAID order_id=%s: %w", payload.OrderID, err)
 	}
 
-	log.Printf("[OrderService.HandlePaymentSucceeded] Order updated to %s: order_id=%s event_id=%s",
-		updated.Status, updated.ID, eventID)
+	logging.L().BusinessEvent(ctx, "ORDER_PAID", "Order status updated to PAID", commonlogger.Fields{
+		"order_id": updated.ID.String(),
+		"status":   updated.Status,
+		"event_id": eventID,
+	})
 	return nil
 }

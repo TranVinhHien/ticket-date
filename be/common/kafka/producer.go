@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TranVinhHien/ticket-date/be/common/constants"
 	"github.com/rs/zerolog"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/sasl/plain"
@@ -134,7 +135,10 @@ func (p *franzProducer) PublishRawSync(
 	if eventType == "" {
 		return errors.New("kafka producer: event_type is required")
 	}
-	traceID, _ := ctx.Value("request_id").(string)
+	traceID, _ := ctx.Value(constants.HeaderRequestID).(string)
+	if traceID == "" {
+		traceID, _ = ctx.Value(constants.HeaderCorrelationID).(string)
+	}
 	env := NewRawEnvelope(eventID, eventType, source, traceID, rawData)
 	return p.PublishSync(ctx, topic, key, env)
 }
@@ -166,7 +170,11 @@ func buildRecord(topic string, key string, env *EventEnvelope) (*kgo.Record, err
 		{Key: HeaderSource, Value: []byte(env.Source)},
 	}
 	if env.TraceID != "" {
-		headers = append(headers, kgo.RecordHeader{Key: HeaderTraceID, Value: []byte(env.TraceID)})
+		headers = append(headers,
+			kgo.RecordHeader{Key: HeaderTraceID, Value: []byte(env.TraceID)},
+			kgo.RecordHeader{Key: HeaderRequestID, Value: []byte(env.TraceID)},
+			kgo.RecordHeader{Key: HeaderCorrelationID, Value: []byte(env.TraceID)},
+		)
 	}
 
 	rec := &kgo.Record{

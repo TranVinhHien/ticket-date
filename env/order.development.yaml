@@ -10,7 +10,7 @@ http_server:
   allow_methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
   allow_headers: ["*"]
   mode: "release"
-  log_level: "warn"
+  log_level: "info"
 grpc_client:
   event_host: 172.26.127.95
   event_port: 50051
@@ -31,7 +31,7 @@ cockroach_db:
   max_open_conns: 50
   max_idle_conns: 25
   conn_max_lifetime: "10m"
-  log_level: "warn"
+  log_level: "info"
 
 redis:
   host: "172.26.127.95"

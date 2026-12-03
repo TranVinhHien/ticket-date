@@ -102,8 +102,8 @@ func AuthMiddleware(
 			if !isAllowed {
 				if logger != nil {
 					logger.Warn().
-						Str(constants.CtxKeyUserID, claims.UserID.String()).
-						Strs(constants.CtxKeyUserRoles, roles).
+						Str(constants.HeaderUserID, claims.UserID.String()).
+						Strs(constants.HeaderUserRoles, roles).
 						Str("method", c.Request.Method).
 						Str("path", c.Request.URL.Path).
 						Msg("[Gateway] Permission denied")
@@ -119,11 +119,7 @@ func AuthMiddleware(
 			}
 		}
 
-		// 5. Inject context and forward headers to downstream microservices
-		c.Set(constants.CtxKeyUserID, claims.UserID.String())
-		c.Set(constants.CtxKeyEmail, claims.Email)
-		c.Set(constants.CtxKeyUserRoles, roles)
-
+		// 5. Forward verified user context headers to downstream microservices
 		c.Request.Header.Set(constants.HeaderUserID, claims.UserID.String())
 		c.Request.Header.Set(constants.HeaderUserEmail, claims.Email)
 		c.Request.Header.Set(constants.HeaderUserRoles, strings.Join(roles, ","))

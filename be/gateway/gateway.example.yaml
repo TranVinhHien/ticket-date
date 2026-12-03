@@ -25,7 +25,7 @@ http_server:
     - "X-User-Roles"
     - "Idempotency-Key"
   mode: "debug"
-  log_level: "debug"
+  log_level: "info"
 
 logger:
   level: "debug"

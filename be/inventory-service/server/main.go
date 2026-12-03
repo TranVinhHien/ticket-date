@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
 	"net"
 	"os"
 	"os/signal"
@@ -16,6 +15,7 @@ import (
 	pbInventory "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/inventory"
 	commonKafka "github.com/TranVinhHien/ticket-date/be/common/kafka"
 	"github.com/TranVinhHien/ticket-date/be/common/kafka/events"
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	_ "github.com/TranVinhHien/ticket-date/be/inventory-service/docs"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/config"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/consumers"
@@ -23,10 +23,10 @@ import (
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/database"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/database/migrations"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/handlers"
+	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/repository"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/router"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/services"
-	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 )
@@ -52,9 +52,23 @@ func main() {
 	targetConfig := config.ResolveConfigFile(*confPath)
 	conf, err := config.LoadConfig(targetConfig)
 	if err != nil {
-		log.Fatalf("Invalid configuration: %v", err)
+		logging.L().Fatal(context.Background(), "CONFIG_LOAD_ERROR", err, "Invalid configuration")
 	}
 	config.App = *conf
+
+	env := os.Getenv("APP_ENV")
+	if env == "" {
+		env = "development"
+	}
+	stdLog := logging.Init(commonlogger.Config{
+		Service:     "inventory-service",
+		Environment: env,
+		Version:     "v1.0.0",
+		Level:       conf.HttpServer.LogLevel,
+		Pretty:      env == "development",
+		Async:       true,
+	})
+	defer logging.Close()
 
 	// Connect to database (pgxpool)
 	database.Connect()
@@ -67,9 +81,9 @@ func main() {
 	pool := database.GetPool()
 	err = database.Migrate(pool, migrations.FS, ".")
 	if err != nil {
-		log.Fatalf("Failed to migrate database: %v", err)
+		stdLog.Fatal(context.Background(), "DB_MIGRATE_ERROR", err, "Failed to migrate database")
 	}
-	fmt.Println("Database migrated successfully")
+	stdLog.Info(context.Background(), "Database migrated successfully")
 
 	// Initialize cache (uses Redis by default, fallback to in-memory if Redis client is not available)
 	var cacheEngine cache.Cache
@@ -87,7 +101,7 @@ func main() {
 
 	// Initialize and start Kafka consumer if brokers and group_id are configured
 	if len(config.App.Kafka.Brokers) > 0 && config.App.Kafka.GroupID != "" {
-		zlog := zerolog.New(os.Stdout).With().Timestamp().Str("service", config.App.App.Name).Logger()
+		zlog := *stdLog.Zerolog()
 		kafkaConsumer, err := commonKafka.NewConsumer(commonKafka.ConsumerConfig{
 			Brokers:      config.App.Kafka.Brokers,
 			ClientID:     config.App.Kafka.ClientID,
@@ -99,13 +113,13 @@ func main() {
 			DLQSuffix:    config.App.Kafka.DLQSuffix,
 		}, zlog)
 		if err != nil {
-			log.Printf("Warning: failed to initialize Kafka consumer: %v", err)
+			stdLog.Warn(context.Background(), "Failed to initialize Kafka consumer", commonlogger.Fields{"error": err.Error()})
 		} else {
 			consumers.RegisterOrderEventHandlers(kafkaConsumer, inventoryService)
 			consumerCtx, cancelConsumer := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer cancelConsumer()
 			if err := kafkaConsumer.Start(consumerCtx); err != nil {
-				log.Printf("Warning: failed to start Kafka consumer: %v", err)
+				stdLog.Warn(context.Background(), "Failed to start Kafka consumer", commonlogger.Fields{"error": err.Error()})
 			} else {
 				defer func() {
 					stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -119,7 +133,7 @@ func main() {
 	// Initialize Kafka producer if brokers are configured
 	var kafkaProducer commonKafka.Producer
 	if len(config.App.Kafka.Brokers) > 0 {
-		zlog := zerolog.New(os.Stdout).With().Timestamp().Str("service", config.App.App.Name).Logger()
+		zlog := *stdLog.Zerolog()
 		kafkaProducer, err = commonKafka.NewProducer(commonKafka.ProducerConfig{
 			Brokers:            config.App.Kafka.Brokers,
 			ClientID:           config.App.Kafka.ClientID,
@@ -130,7 +144,7 @@ func main() {
 			AllowAutoTopic:     config.App.Kafka.AllowAutoTopic,
 		}, zlog)
 		if err != nil {
-			log.Printf("Warning: failed to initialize Kafka producer: %v", err)
+			stdLog.Warn(context.Background(), "Failed to initialize Kafka producer", commonlogger.Fields{"error": err.Error()})
 		} else {
 			defer func() {
 				closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -148,7 +162,7 @@ func main() {
 			kafkaProducer,
 		)
 		if err != nil {
-			log.Fatalf("Failed to initialize cron manager: %v", err)
+			stdLog.Fatal(context.Background(), "CRON_INIT_ERROR", err, "Failed to initialize cron manager")
 		}
 		cronCtx, cancelCron := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancelCron()
@@ -163,7 +177,7 @@ func main() {
 	grpcAddr := fmt.Sprintf(":%d", config.App.HttpServer.GRPCPort)
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
-		log.Printf("Warning: failed to listen on gRPC port %d: %v", config.App.HttpServer.GRPCPort, err)
+		stdLog.Warn(context.Background(), "Failed to listen on gRPC port", commonlogger.Fields{"port": config.App.HttpServer.GRPCPort, "error": err.Error()})
 	} else {
 		grpcServer := grpc.NewServer(
 			grpc.MaxConcurrentStreams(2048),
@@ -180,15 +194,15 @@ func main() {
 				Time:                  2 * time.Minute,
 				Timeout:               20 * time.Second,
 			}),
-			grpc.ChainUnaryInterceptor(interceptor.DefaultServerUnaryInterceptors(nil)...),
-			grpc.ChainStreamInterceptor(interceptor.DefaultServerStreamInterceptors(nil)...),
+			grpc.ChainUnaryInterceptor(interceptor.DefaultServerUnaryInterceptors(stdLog.Zerolog())...),
+			grpc.ChainStreamInterceptor(interceptor.DefaultServerStreamInterceptors(stdLog.Zerolog())...),
 		)
 		pbInventory.RegisterInventoryServiceServer(grpcServer, handlers.NewInventoryGRPCHandler(inventoryService))
 
 		go func() {
-			log.Printf("gRPC server starting on %s", grpcAddr)
+			stdLog.Info(context.Background(), "Inventory gRPC server starting", commonlogger.Fields{"address": grpcAddr})
 			if err := grpcServer.Serve(lis); err != nil {
-				log.Printf("gRPC server stopped: %v", err)
+				stdLog.Error(context.Background(), "GRPC_SERVER_STOPPED", err, "Inventory gRPC server stopped")
 			}
 		}()
 		defer grpcServer.GracefulStop()
@@ -199,8 +213,8 @@ func main() {
 
 	// Start server
 	address := fmt.Sprintf(":%d", config.App.HttpServer.Port)
-	log.Printf("Server starting on %s", address)
+	stdLog.Info(context.Background(), "Inventory server starting", commonlogger.Fields{"address": address})
 	if err := r.Run(address); err != nil {
-		log.Fatalf("Server stopped: %v", err)
+		stdLog.Fatal(context.Background(), "SERVER_STOPPED", err, "Server stopped")
 	}
 }

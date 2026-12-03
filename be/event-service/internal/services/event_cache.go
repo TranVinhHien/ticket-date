@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/TranVinhHien/ticket-date/be/common/cache"
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/handlers/dto"
+	"github.com/TranVinhHien/ticket-date/be/event-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/event-service/internal/models"
 	"github.com/google/uuid"
 )
@@ -265,10 +266,10 @@ func (s *EventService) loadMissingTicketTypes(
 		return nil
 	}
 
-	log.Printf("[EventService.GetTicketTypesByIDs] Querying %d ticket types from DB: %v", len(stillMissing), stillMissing)
+	logging.L().Debug(ctx, "Querying ticket types from DB", commonlogger.Fields{"count": len(stillMissing)})
 	tts, err := s.eventRepo.FindTicketTypesByIDs(ctx, stillMissing)
 	if err != nil {
-		log.Printf("[EventService.GetTicketTypesByIDs] Error querying ticket types: %v", err)
+		logging.L().Error(ctx, "DB_QUERY_ERROR", err, "Failed to query ticket types from DB")
 		return err
 	}
 
@@ -285,7 +286,7 @@ func (s *EventService) loadMissingTicketTypes(
 			notFoundMap[id] = true
 		}
 	}
-	log.Printf("[EventService.GetTicketTypesByIDs] Successfully found %d ticket types in DB", len(tts))
+	logging.L().Debug(ctx, "Found ticket types in DB", commonlogger.Fields{"count": len(tts)})
 	return nil
 }
 

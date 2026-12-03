@@ -127,12 +127,6 @@ func TestRateLimiterMiddlewareHeadersAnd429(t *testing.T) {
 	limiter := NewRateLimiter(2, time.Minute, &logger)
 
 	r := gin.New()
-	r.Use(func(c *gin.Context) {
-		if uid := c.GetHeader("X-Test-User"); uid != "" {
-			c.Set(constants.CtxKeyUserID, uid)
-		}
-		c.Next()
-	})
 	r.Use(limiter.Middleware())
 	r.GET("/test", func(c *gin.Context) {
 		c.Status(http.StatusOK)
@@ -180,7 +174,7 @@ func TestRateLimiterMiddlewareHeadersAnd429(t *testing.T) {
 	// Authenticated user on same IP gets separate bucket
 	reqUser, _ := http.NewRequest(http.MethodGet, "/test", nil)
 	reqUser.RemoteAddr = "10.0.0.1:1234"
-	reqUser.Header.Set("X-Test-User", "user-123")
+	reqUser.Header.Set(constants.HeaderUserID, "user-123")
 	respUser := httptest.NewRecorder()
 	r.ServeHTTP(respUser, reqUser)
 

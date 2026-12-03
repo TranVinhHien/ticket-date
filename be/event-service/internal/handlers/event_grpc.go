@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"log"
 
 	grpcErrors "github.com/TranVinhHien/ticket-date/be/common/grpc/errors"
 	pbEvent "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/event"
@@ -23,9 +22,7 @@ func NewEventGRPCHandler(eventService *services.EventService) *EventGRPCHandler 
 
 // GetTicketTypes retrieves details of ticket types by a list of UUIDs.
 func (h *EventGRPCHandler) GetTicketTypes(ctx context.Context, req *pbEvent.GetTicketTypesRequest) (*pbEvent.GetTicketTypesResponse, error) {
-	log.Printf("[EventGRPCHandler.GetTicketTypes] Incoming request for ticketTypeIDs=%v", req.GetTicketTypeIds())
 	if req == nil || len(req.TicketTypeIds) == 0 {
-		log.Printf("[EventGRPCHandler.GetTicketTypes] Validation failed: ticket_type_ids is empty")
 		return nil, grpcErrors.InvalidArgument("ticket_type_ids cannot be empty")
 	}
 
@@ -33,7 +30,6 @@ func (h *EventGRPCHandler) GetTicketTypes(ctx context.Context, req *pbEvent.GetT
 	for _, idStr := range req.TicketTypeIds {
 		id, err := uuid.Parse(idStr)
 		if err != nil || id == uuid.Nil {
-			log.Printf("[EventGRPCHandler.GetTicketTypes] Invalid UUID format: %s", idStr)
 			return nil, grpcErrors.InvalidArgument("invalid ticket_type_id format: %s", idStr)
 		}
 		uuids = append(uuids, id)
@@ -41,7 +37,6 @@ func (h *EventGRPCHandler) GetTicketTypes(ctx context.Context, req *pbEvent.GetT
 
 	ticketTypes, err := h.eventService.GetTicketTypesByIDs(ctx, uuids)
 	if err != nil {
-		log.Printf("[EventGRPCHandler.GetTicketTypes] Service error: %v", err)
 		return nil, grpcErrors.Internal("failed to fetch ticket types: %v", err)
 	}
 
@@ -64,7 +59,6 @@ func (h *EventGRPCHandler) GetTicketTypes(ctx context.Context, req *pbEvent.GetT
 		})
 	}
 
-	log.Printf("[EventGRPCHandler.GetTicketTypes] Returning %d ticket type details", len(details))
 	return &pbEvent.GetTicketTypesResponse{
 		TicketTypes: details,
 	}, nil

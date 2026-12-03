@@ -9,9 +9,11 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 
+	commonmw "github.com/TranVinhHien/ticket-date/be/common/middleware"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/database"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/handlers"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/handlers/dto"
+	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/middleware"
 )
 
@@ -19,7 +21,10 @@ import (
 func SetupRouter(
 	inventoryHandler *handlers.InventoryHandler,
 ) *gin.Engine {
-	r := gin.Default()
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(commonmw.RequestID())
+	r.Use(commonmw.AccessLogger(logging.L()))
 
 	// Gateway Auth Middleware extracts X-User-ID header passed by API Gateway
 	r.Use(middleware.GatewayAuthMiddleware())

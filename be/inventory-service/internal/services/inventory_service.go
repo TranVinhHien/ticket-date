@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
@@ -13,8 +12,10 @@ import (
 	"github.com/TranVinhHien/ticket-date/be/common/cache"
 	grpcErrors "github.com/TranVinhHien/ticket-date/be/common/grpc/errors"
 	"github.com/TranVinhHien/ticket-date/be/common/kafka/events"
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/database/db"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/handlers/dto"
+	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/inventory-service/internal/repository"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -326,57 +327,52 @@ func (s *inventoryService) GetCurrentStock(ctx context.Context, ticketTypeID uui
 // populates Redis using SetIntNX (preventing overwrites of concurrent updates),
 // and retries the atomic check-and-decrement Lua script.
 func (s *inventoryService) DeductStock(ctx context.Context, req dto.DeductStockRequest) error {
-	log.Printf("[InventoryService.DeductStock] Received deduct request: %d items", len(req.Items))
+	logging.L().Debug(ctx, "Received deduct stock request", commonlogger.Fields{"items_count": len(req.Items)})
 	deductItems, err := prepareStockItems(req.Items)
 	if err != nil {
-		log.Printf("[InventoryService.DeductStock] Validation failed: %v", err)
+		logging.L().Warn(ctx, "Deduct stock validation failed", commonlogger.Fields{"error": err.Error()})
 		return err
 	}
 
-	log.Printf("[InventoryService.DeductStock] Starting Redis Lua atomic deduction for items=%+v", deductItems)
-
-	// Step 2 & 3: Redis Transaction (Lua script) with DB Fallback (Step 4)
 	const maxRetries = 3
 	for attempt := 0; attempt < maxRetries; attempt++ {
-		log.Printf("[InventoryService.DeductStock] Attempt %d/%d Redis Lua deduction", attempt+1, maxRetries)
 		res, err := s.cache.DeductStockAtomic(ctx, deductItems)
 		if err != nil {
-			log.Printf("[InventoryService.DeductStock] Redis Lua execution error: %v", err)
+			logging.L().Error(ctx, "CACHE_ERROR", err, "Redis Lua deduct stock execution failed", commonlogger.Fields{"attempt": attempt + 1})
 			return grpcErrors.Internal("cache deduct stock error: %v", err)
 		}
 
 		switch res.Status {
 		case cache.DeductStatusOK:
-			log.Printf("[InventoryService.DeductStock] Successfully deducted stock atomically on Redis")
+			logging.L().BusinessEvent(ctx, "INVENTORY_DEDUCTED", "Stock deducted atomically on Redis", commonlogger.Fields{"items_count": len(deductItems)})
 			return nil
 
 		case cache.DeductStatusInsufficient:
 			failedID := strings.TrimPrefix(res.FailedKey, "inventory:available:")
-			log.Printf("[InventoryService.DeductStock] Insufficient stock on Redis for ticket_type_id=%s", failedID)
+			logging.L().Warn(ctx, "Insufficient stock on Redis", commonlogger.Fields{"ticket_type_id": failedID})
 			return grpcErrors.InsufficientStock(failedID)
 
 		case cache.DeductStatusMissing:
-			log.Printf("[InventoryService.DeductStock] Cache miss detected for keys=%v, falling back to database", res.MissingKeys)
+			logging.L().Debug(ctx, "Cache miss detected, initializing stock from DB", commonlogger.Fields{"missing_count": len(res.MissingKeys)})
 			if err := s.initializeMissingStock(ctx, res.MissingKeys); err != nil {
-				log.Printf("[InventoryService.DeductStock] Failed to initialize missing stock from DB: %v", err)
+				logging.L().Error(ctx, "INIT_STOCK_ERROR", err, "Failed to initialize missing stock from DB")
 				return err
 			}
-			log.Printf("[InventoryService.DeductStock] Successfully initialized missing keys in Redis, retrying deduction")
 			continue
 		}
 	}
 
-	log.Printf("[InventoryService.DeductStock] Failed to deduct stock after %d retries", maxRetries)
+	logging.L().Error(ctx, "DEDUCT_RETRY_EXHAUSTED", errors.New("max retries exceeded"), "Failed to deduct stock after retries", commonlogger.Fields{"max_retries": maxRetries})
 	return grpcErrors.Internal("failed to deduct stock after retries")
 }
 
 // RestoreStock atomically restores previously deducted stock on Redis across multiple items.
 // Keys that are no longer cached in Redis are skipped so stale partial counts are not created.
 func (s *inventoryService) RestoreStock(ctx context.Context, req dto.RestoreStockRequest) error {
-	log.Printf("[InventoryService.RestoreStock] Received restore request: %d items", len(req.Items))
+	logging.L().Debug(ctx, "Received restore stock request", commonlogger.Fields{"items_count": len(req.Items)})
 	restoreItems, err := prepareStockItems(req.Items)
 	if err != nil {
-		log.Printf("[InventoryService.RestoreStock] Validation failed: %v", err)
+		logging.L().Warn(ctx, "Restore stock validation failed", commonlogger.Fields{"error": err.Error()})
 		return err
 	}
 	if s.cache == nil {
@@ -384,11 +380,11 @@ func (s *inventoryService) RestoreStock(ctx context.Context, req dto.RestoreStoc
 	}
 
 	if err := s.cache.RestoreStockAtomic(ctx, restoreItems); err != nil {
-		log.Printf("[InventoryService.RestoreStock] Redis Lua execution error: %v", err)
+		logging.L().Error(ctx, "CACHE_ERROR", err, "Redis Lua restore stock execution failed")
 		return grpcErrors.Internal("cache restore stock error: %v", err)
 	}
 
-	log.Printf("[InventoryService.RestoreStock] Successfully restored stock atomically on Redis for %d items", len(restoreItems))
+	logging.L().BusinessEvent(ctx, "INVENTORY_RESTORED", "Stock restored atomically on Redis", commonlogger.Fields{"items_count": len(restoreItems)})
 	return nil
 }
 
@@ -431,7 +427,10 @@ func (s *inventoryService) HandleOrderCreated(ctx context.Context, eventID strin
 		})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				log.Printf("[InventoryService.HandleOrderCreated] Duplicate event skipped idempotently: token=%s event_id=%s", idempotencyToken, eventID)
+				logging.L().Info(ctx, "Duplicate OrderCreated event skipped idempotently", commonlogger.Fields{
+					"idempotency_token": idempotencyToken,
+					"event_id":          eventID,
+				})
 				return nil
 			}
 			return fmt.Errorf("acquire idempotency key %s: %w", idempotencyToken, err)
@@ -573,7 +572,7 @@ func prepareStockItems(items []dto.DeductStockItemDTO) ([]cache.DeductStockItem,
 // initializeMissingStock queries DB in a single batch query (avoiding N+1 query)
 // and initializes Redis with SetIntNX to prevent overwriting newer concurrent stock updates.
 func (s *inventoryService) initializeMissingStock(ctx context.Context, missingKeys []string) error {
-	log.Printf("[InventoryService.initializeMissingStock] Processing missing keys: %v", missingKeys)
+	logging.L().Debug(ctx, "Initializing missing stock keys", commonlogger.Fields{"missing_count": len(missingKeys)})
 	missingIDs := make([]uuid.UUID, 0, len(missingKeys))
 	for _, k := range missingKeys {
 		idStr := strings.TrimPrefix(k, "inventory:available:")
@@ -584,7 +583,7 @@ func (s *inventoryService) initializeMissingStock(ctx context.Context, missingKe
 	}
 
 	if len(missingIDs) == 0 {
-		log.Printf("[InventoryService.initializeMissingStock] Error: failed to parse any missing keys")
+		logging.L().Error(ctx, "CACHE_KEY_ERROR", errors.New("failed to parse missing keys"), "Failed to parse missing cache keys")
 		return grpcErrors.Internal("failed to parse missing cache keys")
 	}
 
@@ -618,15 +617,15 @@ func (s *inventoryService) initializeMissingStock(ctx context.Context, missingKe
 	}
 
 	if len(stillMissing) == 0 {
-		log.Printf("[InventoryService.initializeMissingStock] Keys were already populated by concurrent request")
+		logging.L().Debug(ctx, "Missing stock keys already populated by concurrent request")
 		return nil
 	}
 
-	log.Printf("[InventoryService.initializeMissingStock] Querying DB for %d still missing IDs: %v", len(stillMissing), stillMissing)
+	logging.L().Debug(ctx, "Querying DB for missing inventory IDs", commonlogger.Fields{"count": len(stillMissing)})
 	// Batch query Database for all still-missing IDs in ONE single query (avoid N+1 query!)
 	inventories, err := s.repo.Queries().GetInventoriesByTicketTypeIDs(ctx, stillMissing)
 	if err != nil {
-		log.Printf("[InventoryService.initializeMissingStock] DB batch query error: %v", err)
+		logging.L().Error(ctx, "DB_QUERY_ERROR", err, "Failed to batch query inventories from DB")
 		return grpcErrors.Internal("database query inventory error: %v", err)
 	}
 
@@ -638,7 +637,7 @@ func (s *inventoryService) initializeMissingStock(ctx context.Context, missingKe
 	// Check if any ticket_type_id was not found in DB
 	for _, id := range stillMissing {
 		if _, found := foundMap[id]; !found {
-			log.Printf("[InventoryService.initializeMissingStock] Ticket type %s not found in database", id)
+			logging.L().Warn(ctx, "Inventory not found in database", commonlogger.Fields{"ticket_type_id": id.String()})
 			return grpcErrors.NotFound("inventory for ticket_type_id", id)
 		}
 	}
@@ -652,7 +651,7 @@ func (s *inventoryService) initializeMissingStock(ctx context.Context, missingKe
 		cacheKey := stockAvailableCacheKey(inv.TicketTypeID)
 		// SetIntNX ensures we never overwrite newer stock updated by another concurrent request
 		_, _ = s.cache.SetIntNX(ctx, cacheKey, available, stockCacheTTL)
-		log.Printf("[InventoryService.initializeMissingStock] Synchronized stock to Redis: key=%s, available=%d", cacheKey, available)
+		logging.L().Debug(ctx, "Synchronized stock to Redis", commonlogger.Fields{"cache_key": cacheKey, "available": available})
 	}
 
 	return nil

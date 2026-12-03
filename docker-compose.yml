@@ -103,7 +103,7 @@ services:
   # ============================================================================
   gateway:
     <<: *service-defaults
-    image: ticket-date/gateway:latest
+    image: tranvinhhien1912/ticket-date-gateway:latest
     build:
       context: ./be
       dockerfile: gateway/Dockerfile
@@ -133,7 +133,7 @@ services:
 
   user-service:
     <<: *service-defaults
-    image: ticket-date/user-service:latest
+    image: tranvinhhien1912/ticket-date-user-service:latest
     build:
       context: ./be
       dockerfile: user-service/Dockerfile
@@ -154,7 +154,7 @@ services:
 
   event-service:
     <<: *service-defaults
-    image: ticket-date/event-service:latest
+    image: tranvinhhien1912/ticket-date-event-service:latest
     build:
       context: ./be
       dockerfile: event-service/Dockerfile
@@ -176,7 +176,7 @@ services:
 
   inventory-service:
     <<: *service-defaults
-    image: ticket-date/inventory-service:latest
+    image: tranvinhhien1912/ticket-date-inventory-service:latest
     build:
       context: ./be
       dockerfile: inventory-service/Dockerfile
@@ -198,7 +198,7 @@ services:
 
   order-service:
     <<: *service-defaults
-    image: ticket-date/order-service:latest
+    image: tranvinhhien1912/ticket-date-order-service:latest
     build:
       context: ./be
       dockerfile: order-service/Dockerfile
@@ -218,6 +218,34 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+
+  payment-service:
+    <<: *service-defaults
+    image: tranvinhhien1912/ticket-date-payment-service:latest
+    build:
+      context: ./be
+      dockerfile: payment-service/Dockerfile
+    container_name: ticket-payment-service
+    ports:
+      - "8084:8084"
+      - "50054:50054"
+    volumes:
+      - ./env/payment.development.yaml:/app/app.development.yaml:ro
+    environment:
+      APP_ENV: development
+      CONFIG_FILE: /app/app.development.yaml
+    depends_on:
+      event-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8084/health"]
       interval: 15s
       timeout: 5s
       retries: 3

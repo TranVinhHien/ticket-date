@@ -1,16 +1,15 @@
 package main
 
 import (
+	"context"
 	"flag"
-	"log"
 	"os"
 	"strings"
-	"time"
 
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	gateway "github.com/TranVinhHien/ticket-date/be/gateway"
 	"github.com/TranVinhHien/ticket-date/be/gateway/config"
 	"github.com/TranVinhHien/ticket-date/be/gateway/permissions"
-	"github.com/rs/zerolog"
 )
 
 var (
@@ -34,31 +33,34 @@ func main() {
 
 	cfg, err := config.LoadConfig(targetConfig)
 	if err != nil {
-		log.Fatalf("Failed to load gateway configuration from '%s': %v", targetConfig, err)
+		commonlogger.New(commonlogger.Config{Service: "gateway", Level: "ERROR"}).
+			Fatal(context.Background(), "CONFIG_LOAD_ERROR", err, "Failed to load gateway configuration", commonlogger.Fields{"config_path": targetConfig})
 	}
 
-	// Initialize zerolog
-	level, err := zerolog.ParseLevel(cfg.Logger.Level)
-	if err != nil {
-		level = zerolog.InfoLevel
+	env := os.Getenv("APP_ENV")
+	if env == "" {
+		env = os.Getenv("ENV")
 	}
-	zerolog.SetGlobalLevel(level)
-
-	var zlogger zerolog.Logger
-	if cfg.Logger.Pretty {
-		zlogger = zerolog.New(zerolog.ConsoleWriter{
-			Out:        os.Stdout,
-			TimeFormat: time.RFC3339,
-		}).With().Timestamp().Str("service", cfg.App.Name).Logger()
-	} else {
-		zlogger = zerolog.New(os.Stdout).With().Timestamp().Str("service", cfg.App.Name).Logger()
+	if env == "" {
+		env = "development"
 	}
 
-	zlogger.Info().
-		Str("config", targetConfig).
-		Int("port", cfg.HttpServer.Port).
-		Int("routes_count", len(cfg.Gateway.Routes)).
-		Msg("Gateway configuration loaded successfully")
+	stdLog := commonlogger.New(commonlogger.Config{
+		Service:     cfg.App.Name,
+		Environment: env,
+		Version:     cfg.App.Version,
+		Level:       cfg.Logger.Level,
+		Pretty:      cfg.Logger.Pretty,
+		Async:       true,
+	})
+	defer func() { _ = stdLog.Close() }()
+	zlogger := *stdLog.Zerolog()
+
+	stdLog.Info(context.Background(), "Gateway configuration loaded successfully", commonlogger.Fields{
+		"config":       targetConfig,
+		"port":         cfg.HttpServer.Port,
+		"routes_count": len(cfg.Gateway.Routes),
+	})
 
 	// Load permissions evaluator:
 	// Priority 1: Inline JSON from K8s Secret / ConfigMap / ENV (PERMISSIONS_CONTENT / PERMISSIONS_JSON)
@@ -101,6 +103,6 @@ func main() {
 
 	server := gateway.NewServer(cfg, &zlogger, evaluator)
 	if err := server.Run(); err != nil {
-		log.Fatalf("Failed to start gateway server: %v", err)
+		stdLog.Fatal(context.Background(), "SERVER_START_ERROR", err, "Failed to start gateway server")
 	}
 }

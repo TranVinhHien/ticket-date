@@ -1,15 +1,18 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
-	"log"
+	"os"
 
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	_ "github.com/TranVinhHien/ticket-date/be/user-service/docs"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/config"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/database"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/database/migrations"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/handlers"
+	"github.com/TranVinhHien/ticket-date/be/user-service/internal/logging"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/repository"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/router"
 	"github.com/TranVinhHien/ticket-date/be/user-service/internal/services"
@@ -39,9 +42,23 @@ func main() {
 	targetConfig := config.ResolveConfigFile(*confPath)
 	conf, err := config.LoadConfig(targetConfig)
 	if err != nil {
-		log.Fatalf("Invalid configuration: %v", err)
+		logging.L().Fatal(context.Background(), "CONFIG_LOAD_ERROR", err, "Invalid configuration")
 	}
 	config.App = *conf
+
+	env := os.Getenv("APP_ENV")
+	if env == "" {
+		env = "development"
+	}
+	stdLog := logging.Init(commonlogger.Config{
+		Service:     "user-service",
+		Environment: env,
+		Version:     "v1.0.0",
+		Level:       conf.HttpServer.LogLevel,
+		Pretty:      env == "development",
+		Async:       true,
+	})
+	defer logging.Close()
 
 	// Connect to database
 	database.Connect()
@@ -50,10 +67,9 @@ func main() {
 	db := database.GetDB()
 	err = database.Migrate(db, migrations.FS, ".")
 	if err != nil {
-		fmt.Println("Failed to migrate database", err)
-		return
+		stdLog.Fatal(context.Background(), "DB_MIGRATE_ERROR", err, "Failed to migrate database")
 	}
-	fmt.Println("Database migrated successfully")
+	stdLog.Info(context.Background(), "Database migrated successfully")
 
 	// Initialize repositories
 	userRepo := repository.NewUserRepository(db)
@@ -62,7 +78,7 @@ func main() {
 	authService := services.NewAuthService(userRepo)
 	uploadService, err := services.NewUploadService()
 	if err != nil {
-		log.Fatalf("Failed to initialize UploadService: %v", err)
+		stdLog.Fatal(context.Background(), "SERVICE_INIT_ERROR", err, "Failed to initialize UploadService")
 	}
 	// Initialize handlers
 	authHandler := handlers.NewAuthHandler(authService)
@@ -77,8 +93,8 @@ func main() {
 		port = 8080
 	}
 	address := fmt.Sprintf(":%d", port)
-	log.Printf("Server starting on %s", address)
+	stdLog.Info(context.Background(), "Server starting", commonlogger.Fields{"address": address})
 	if err := r.Run(address); err != nil {
-		log.Fatalf("Server stopped: %v", err)
+		stdLog.Fatal(context.Background(), "SERVER_STOPPED", err, "Server stopped")
 	}
 }

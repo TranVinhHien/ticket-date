@@ -25,10 +25,10 @@ http_server:
     - "X-User-Roles"
     - "Idempotency-Key"
   mode: "release"
-  log_level: "warn"
+  log_level: "info"
 
 logger:
-  level: "warn"
+  level: "info"
   pretty: false
 
 token:

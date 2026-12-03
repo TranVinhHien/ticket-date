@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"log"
 
 	grpcErrors "github.com/TranVinhHien/ticket-date/be/common/grpc/errors"
 	pbInventory "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/inventory"
@@ -33,7 +32,6 @@ func (h *InventoryGRPCHandler) DeductStock(ctx context.Context, req *pbInventory
 		return i.TicketTypeId, i.Quantity, true
 	})
 	if err != nil {
-		log.Printf("[InventoryGRPCHandler.DeductStock] Validation failed: %v", err)
 		return nil, err
 	}
 
@@ -52,7 +50,6 @@ func (h *InventoryGRPCHandler) RestoreStock(ctx context.Context, req *pbInventor
 	if req != nil {
 		rawItems = req.Items
 	}
-	log.Printf("[InventoryGRPCHandler.RestoreStock] Incoming gRPC restore request: %d items", len(rawItems))
 
 	items, err := parseStockItems(rawItems, func(i *pbInventory.RestoreItem) (string, int32, bool) {
 		if i == nil {
@@ -61,16 +58,13 @@ func (h *InventoryGRPCHandler) RestoreStock(ctx context.Context, req *pbInventor
 		return i.TicketTypeId, i.Quantity, true
 	})
 	if err != nil {
-		log.Printf("[InventoryGRPCHandler.RestoreStock] Validation failed: %v", err)
 		return nil, err
 	}
 
 	if err := h.service.RestoreStock(ctx, dto.RestoreStockRequest{Items: items}); err != nil {
-		log.Printf("[InventoryGRPCHandler.RestoreStock] Service error restoring stock: %v", err)
 		return nil, err
 	}
 
-	log.Printf("[InventoryGRPCHandler.RestoreStock] Successfully restored stock for %d items", len(items))
 	return &pbInventory.RestoreStockResponse{
 		Success: true,
 	}, nil

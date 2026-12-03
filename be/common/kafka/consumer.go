@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TranVinhHien/ticket-date/be/common/constants"
 	"github.com/rs/zerolog"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -319,8 +320,20 @@ func (c *franzConsumer) handleRecordWithRetry(ctx context.Context, rec *kgo.Reco
 		return
 	}
 
-	if env.TraceID != "" {
-		ctx = context.WithValue(ctx, "request_id", env.TraceID)
+	reqID := env.TraceID
+	corrID := env.TraceID
+	for _, h := range rec.Headers {
+		if h.Key == HeaderRequestID && len(h.Value) > 0 {
+			reqID = string(h.Value)
+		} else if h.Key == HeaderCorrelationID && len(h.Value) > 0 {
+			corrID = string(h.Value)
+		}
+	}
+	if reqID != "" {
+		ctx = context.WithValue(ctx, constants.HeaderRequestID, reqID)
+	}
+	if corrID != "" {
+		ctx = context.WithValue(ctx, constants.HeaderCorrelationID, corrID)
 	}
 
 	var lastErr error

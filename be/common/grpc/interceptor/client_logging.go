@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/TranVinhHien/ticket-date/be/common/constants"
+	commonlogger "github.com/TranVinhHien/ticket-date/be/common/logger"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/status"
@@ -31,17 +32,17 @@ func UnaryClientLogging(logger *zerolog.Logger) grpc.UnaryClientInterceptor {
 		code := status.Code(err)
 		event := getLogEvent(logger, code)
 
-		reqID, _ := ctx.Value(constants.CtxKeyRequestID).(string)
-		userID, _ := ctx.Value(constants.CtxKeyUserID).(string)
+		reqID, _ := ctx.Value(constants.HeaderRequestID).(string)
+		userID, _ := ctx.Value(constants.HeaderUserID).(string)
 
 		event.
 			Str("target", cc.Target()).
-			Str("method", method).
+			Str(commonlogger.FieldMethod, method).
 			Str("code", code.String()).
 			Uint32("code_num", uint32(code)).
 			Dur("latency", latency).
-			Str("request_id", reqID).
-			Str("user_id", userID)
+			Str(commonlogger.FieldRequestID, reqID).
+			Str(commonlogger.FieldUserID, userID)
 
 		if err != nil {
 			event.Err(err).Msg("gRPC Client Call Error")
@@ -74,14 +75,14 @@ func StreamClientLogging(logger *zerolog.Logger) grpc.StreamClientInterceptor {
 		code := status.Code(err)
 		event := getLogEvent(logger, code)
 
-		reqID, _ := ctx.Value(constants.CtxKeyRequestID).(string)
+		reqID, _ := ctx.Value(constants.HeaderRequestID).(string)
 
 		event.
 			Str("target", cc.Target()).
-			Str("method", method).
+			Str(commonlogger.FieldMethod, method).
 			Str("code", code.String()).
 			Dur("init_latency", latency).
-			Str("request_id", reqID)
+			Str(commonlogger.FieldRequestID, reqID)
 
 		if err != nil {
 			event.Err(err).Msg("gRPC Stream Client Init Error")

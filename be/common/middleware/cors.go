@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TranVinhHien/ticket-date/be/common/constants"
 	"github.com/gin-gonic/gin"
 )
 
@@ -19,7 +20,17 @@ func DefaultCORSConfig() CORSConfig {
 	return CORSConfig{
 		AllowOrigins: []string{"*"},
 		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders: []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID", "X-User-ID", "X-User-Email", "X-User-Roles"},
+		AllowHeaders: []string{
+			"Origin",
+			constants.HeaderContentType,
+			"Accept",
+			constants.HeaderAuthorization,
+			constants.HeaderRequestID,
+			constants.HeaderCorrelationID,
+			constants.HeaderUserID,
+			constants.HeaderUserEmail,
+			constants.HeaderUserRoles,
+		},
 	}
 }
 

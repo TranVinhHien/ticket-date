@@ -23,9 +23,17 @@ func UnaryServerTrace() grpc.UnaryServerInterceptor {
 		if reqID == "" {
 			reqID = uuid.New().String()
 		}
+		corrID := grpcContext.GetCorrelationID(ctx)
+		if corrID == "" {
+			corrID = reqID
+		}
 
-		ctx = context.WithValue(ctx, constants.CtxKeyRequestID, reqID)
-		_ = grpc.SetHeader(ctx, metadata.Pairs(grpcContext.MDKeyRequestID, reqID))
+		ctx = context.WithValue(ctx, constants.HeaderRequestID, reqID)
+		ctx = context.WithValue(ctx, constants.HeaderCorrelationID, corrID)
+		_ = grpc.SetHeader(ctx, metadata.Pairs(
+			grpcContext.MDKeyRequestID, reqID,
+			grpcContext.MDKeyCorrelationID, corrID,
+		))
 
 		return handler(ctx, req)
 	}
@@ -44,9 +52,17 @@ func StreamServerTrace() grpc.StreamServerInterceptor {
 		if reqID == "" {
 			reqID = uuid.New().String()
 		}
+		corrID := grpcContext.GetCorrelationID(ctx)
+		if corrID == "" {
+			corrID = reqID
+		}
 
-		ctx = context.WithValue(ctx, constants.CtxKeyRequestID, reqID)
-		_ = ss.SetHeader(metadata.Pairs(grpcContext.MDKeyRequestID, reqID))
+		ctx = context.WithValue(ctx, constants.HeaderRequestID, reqID)
+		ctx = context.WithValue(ctx, constants.HeaderCorrelationID, corrID)
+		_ = ss.SetHeader(metadata.Pairs(
+			grpcContext.MDKeyRequestID, reqID,
+			grpcContext.MDKeyCorrelationID, corrID,
+		))
 
 		wrapped := &wrappedServerStream{
 			ServerStream: ss,

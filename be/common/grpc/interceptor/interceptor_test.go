@@ -50,7 +50,7 @@ func TestUnaryServerTrace(t *testing.T) {
 
 	var capturedReqID string
 	handler := func(c context.Context, req any) (any, error) {
-		capturedReqID = c.Value(constants.CtxKeyRequestID).(string)
+		capturedReqID = c.Value(constants.HeaderRequestID).(string)
 		return "ok", nil
 	}
 
@@ -93,16 +93,16 @@ func TestUnaryServerAuth(t *testing.T) {
 	)
 
 	handler := func(c context.Context, req any) (any, error) {
-		if v := c.Value(constants.CtxKeyUserID); v != nil {
+		if v := c.Value(constants.HeaderUserID); v != nil {
 			gotUserID = v.(string)
 		}
 		if v := c.Value("user_uuid"); v != nil {
 			gotUserUID = v.(uuid.UUID)
 		}
-		if v := c.Value(constants.CtxKeyUserEmail); v != nil {
+		if v := c.Value(constants.HeaderUserEmail); v != nil {
 			gotEmail = v.(string)
 		}
-		if v := c.Value(constants.CtxKeyUserRoles); v != nil {
+		if v := c.Value(constants.HeaderUserRoles); v != nil {
 			gotRoles = v.([]string)
 		}
 		return "done", nil
@@ -150,8 +150,8 @@ func TestUnaryClientMetadata(t *testing.T) {
 	interceptor := UnaryClientMetadata()
 
 	ctx := context.Background()
-	ctx = context.WithValue(ctx, constants.CtxKeyRequestID, "trace-client-1")
-	ctx = context.WithValue(ctx, constants.CtxKeyUserID, "user-client-1")
+	ctx = context.WithValue(ctx, constants.HeaderRequestID, "trace-client-1")
+	ctx = context.WithValue(ctx, constants.HeaderUserID, "user-client-1")
 
 	invoker := func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, opts ...grpc.CallOption) error {
 		md, ok := metadata.FromOutgoingContext(ctx)
