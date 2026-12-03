@@ -177,12 +177,12 @@ func AuthMiddleware(authService *services.AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 1. Check Gateway injected headers first
 		if gatewayUserID := c.GetHeader(constants.HeaderUserID); gatewayUserID != "" {
-			c.Set("user_id", gatewayUserID)
+			c.Set(constants.HeaderUserID, gatewayUserID)
 			if email := c.GetHeader(constants.HeaderUserEmail); email != "" {
-				c.Set("email", email)
+				c.Set(constants.HeaderUserEmail, email)
 			}
 			if roles := c.GetHeader(constants.HeaderUserRoles); roles != "" {
-				c.Set("roles", roles)
+				c.Set(constants.HeaderUserRoles, roles)
 			}
 			c.Next()
 			return
@@ -212,8 +212,8 @@ func AuthMiddleware(authService *services.AuthService) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		c.Set("user_id", claims.UserID.String())
-		c.Set("email", claims.Email)
+		c.Set(constants.HeaderUserID, claims.UserID.String())
+		c.Set(constants.HeaderUserEmail, claims.Email)
 		c.Next()
 	}
 }
