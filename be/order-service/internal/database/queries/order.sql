@@ -9,11 +9,12 @@ INSERT INTO orders (
     expires_at,
     paid_at,
     created_by,
+    idempotency_key,
     created_at,
     updated_by,
     updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), $9, NOW()
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), $9, NOW()
 )
 RETURNING *;
 
@@ -34,6 +35,36 @@ INSERT INTO order_items (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), $9, NOW()
 )
+RETURNING *;
+
+-- name: CreateOrderItemsBatch :many
+INSERT INTO order_items (
+    id,
+    order_id,
+    ticket_type_id,
+    ticket_type_name,
+    sku,
+    quantity,
+    unit_price,
+    subtotal,
+    created_by,
+    created_at,
+    updated_by,
+    updated_at
+)
+SELECT
+    unnest(@ids::uuid[]),
+    @order_id,
+    unnest(@ticket_type_ids::uuid[]),
+    unnest(@ticket_type_names::text[]),
+    unnest(@skus::text[]),
+    unnest(@quantities::int[]),
+    unnest(@unit_prices::bigint[]),
+    unnest(@subtotals::bigint[]),
+    @created_by,
+    NOW(),
+    @created_by,
+    NOW()
 RETURNING *;
 
 -- name: CreateOutboxEvent :one
@@ -70,32 +101,10 @@ LIMIT $2 OFFSET $3;
 SELECT COUNT(*) FROM orders
 WHERE user_id = $1 AND deleted_at IS NULL;
 
--- name: AcquireOrderIdempotencyKey :one
-WITH ins AS (
-    INSERT INTO order_idempotency_keys (
-        user_id,
-        key,
-        order_id,
-        expires_at
-    ) VALUES (
-        $1, $2, $3, $4
-    )
-    ON CONFLICT (user_id, key) DO UPDATE
-        SET order_id = EXCLUDED.order_id,
-            created_at = NOW(),
-            expires_at = EXCLUDED.expires_at
-    WHERE order_idempotency_keys.expires_at <= NOW()
-    RETURNING user_id, key, order_id, created_at, expires_at, TRUE AS acquired
-)
-SELECT user_id, key, order_id, created_at, expires_at, acquired FROM ins
-UNION ALL
-SELECT user_id, key, order_id, created_at, expires_at, FALSE AS acquired
-FROM order_idempotency_keys
-WHERE user_id = $1 AND key = $2 AND NOT EXISTS (SELECT 1 FROM ins);
-
--- name: DeleteOrderIdempotencyKey :exec
-DELETE FROM order_idempotency_keys
-WHERE user_id = $1 AND key = $2 AND order_id = $3;
+-- name: GetOrderByIdempotencyKey :one
+SELECT * FROM orders
+WHERE idempotency_key = $1 AND deleted_at IS NULL
+LIMIT 1;
 
 -- name: ListOrdersByStatus :many
 SELECT * FROM orders

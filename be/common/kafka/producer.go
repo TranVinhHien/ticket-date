@@ -27,6 +27,21 @@ type Producer interface {
 	Close(ctx context.Context) error
 }
 
+// RawBatchItem represents a single pre-serialized outbox event to be published in a batch.
+type RawBatchItem struct {
+	Topic     string
+	Key       string
+	EventID   string
+	EventType string
+	Source    string
+	RawData   json.RawMessage
+}
+
+// RawBatchProducer is an optional extension of Producer that publishes a batch of raw events in one ProduceSync call.
+type RawBatchProducer interface {
+	PublishRawBatchSync(ctx context.Context, items []RawBatchItem) []error
+}
+
 type franzProducer struct {
 	client      *kgo.Client
 	cfg         ProducerConfig
@@ -141,6 +156,56 @@ func (p *franzProducer) PublishRawSync(
 	}
 	env := NewRawEnvelope(eventID, eventType, source, traceID, rawData)
 	return p.PublishSync(ctx, topic, key, env)
+}
+
+func (p *franzProducer) PublishRawBatchSync(ctx context.Context, items []RawBatchItem) []error {
+	errs := make([]error, len(items))
+	if len(items) == 0 {
+		return errs
+	}
+
+	traceID, _ := ctx.Value(constants.HeaderRequestID).(string)
+	if traceID == "" {
+		traceID, _ = ctx.Value(constants.HeaderCorrelationID).(string)
+	}
+
+	recs := make([]*kgo.Record, 0, len(items))
+	recIdx := make([]int, 0, len(items))
+	for i, item := range items {
+		if item.EventType == "" {
+			errs[i] = errors.New("kafka producer: event_type is required")
+			continue
+		}
+		env := NewRawEnvelope(item.EventID, item.EventType, item.Source, traceID, item.RawData)
+		rec, err := buildRecord(item.Topic, item.Key, env)
+		if err != nil {
+			errs[i] = err
+			continue
+		}
+		recs = append(recs, rec)
+		recIdx = append(recIdx, i)
+	}
+
+	if len(recs) == 0 {
+		return errs
+	}
+
+	start := time.Now()
+	results := p.client.ProduceSync(ctx, recs...)
+	dur := time.Since(start)
+
+	for j, res := range results {
+		origIdx := recIdx[j]
+		item := items[origIdx]
+		if p.metricsHook != nil {
+			p.metricsHook(item.Topic, item.EventType, res.Err, dur)
+		}
+		if res.Err != nil {
+			errs[origIdx] = fmt.Errorf("kafka batch produce topic=%s event_type=%s: %w", item.Topic, item.EventType, res.Err)
+		}
+	}
+
+	return errs
 }
 
 func (p *franzProducer) Close(ctx context.Context) error {

@@ -18,20 +18,27 @@
  * Cấu hình qua environment variables (xem k6/config/env.js hoặc truyền --env):
  *   BASE_URL, EVENT_URL, INVENTORY_URL, ORDER_URL
  *   VUS, DURATION, ITERATIONS, RAMP_UP, THINK_TIME
- *   TEST_MODE: "fixed_vus" | "fixed_iterations"
+ *   TEST_MODE: "stepped_vus" | "fixed_vus" | "fixed_iterations"
+ *   STAGES: danh sách mốc VUs cho stepped_vus, vd "50,500,1000" (mặc định "50,500,1000")
+ *   STAGE_DURATION: thời gian giữ mỗi mốc VUs, vd "30s" (mặc định "30s")
+ *   STAGE_RAMP_UP: thời gian tăng lên mỗi mốc VUs, vd "5s" (mặc định "5s")
  *   TEST_DATA_FILE: đường dẫn tới file JSON sinh ra bởi init-data.js
  *
- * Chạy:
+ * Chạy theo từng mốc VUs (50 -> 500 -> 1000):
  *   k6 run k6/ticket-booking.test.js \
- *     --env TEST_DATA_FILE=k6/setup/test-data.json \
- *     --env VUS=10 \
- *     --env DURATION=60s
+ *     --env TEST_DATA_FILE=setup/test-data.json \
+ *     --env TEST_MODE=stepped_vus \
+ *     --env STAGES=50,500,1000 \
+ *     --env STAGE_RAMP_UP=5s \
+ *     --env STAGE_DURATION=30s \
+ *     --env THINK_TIME=0.5
  */
 
 import http from "k6/http";
 import { check, group, sleep, fail } from "k6";
 import { Counter, Rate, Trend } from "k6/metrics";
 import { SharedArray } from "k6/data";
+import exec from "k6/execution";
 import { uuidv4 } from "https://jslib.k6.io/k6-utils/1.4.0/index.js";
 import { htmlReport } from "https://raw.githubusercontent.com/benc-uk/k6-reporter/main/dist/bundle.js";
 import { textSummary } from "https://jslib.k6.io/k6-summary/0.0.1/index.js";
@@ -64,12 +71,34 @@ const testData = new SharedArray("testData", function () {
 });
 
 // ─── Config ───────────────────────────────────────────────────────────────────
-const TEST_MODE = __ENV.TEST_MODE || "fixed_vus";
+const TEST_MODE = __ENV.TEST_MODE || (__ENV.STAGES ? "stepped_vus" : "fixed_vus");
 const VUS = parseInt(__ENV.VUS || "10", 10);
 const DURATION = __ENV.DURATION || "60s";
 const ITERATIONS = parseInt(__ENV.ITERATIONS || "100", 10);
 const RAMP_UP = __ENV.RAMP_UP || "10s";
 const THINK_TIME = parseFloat(__ENV.THINK_TIME || "1");
+
+const STAGES = (__ENV.STAGES || "50,500,1000")
+  .split(",")
+  .map((s) => parseInt(s.trim(), 10))
+  .filter((n) => !isNaN(n) && n > 0);
+const STAGE_RAMP_UP = __ENV.STAGE_RAMP_UP || __ENV.RAMP_UP || "5s";
+const STAGE_DURATION = __ENV.STAGE_DURATION || __ENV.DURATION || "30s";
+const STAGE_COOLDOWN_SEC = 5;
+
+function parseDurationToSeconds(dur) {
+  const match = String(dur).trim().match(/^(\d+(?:\.\d+)?)(ms|s|m|h)?$/i);
+  if (!match) return 30;
+  const val = parseFloat(match[1]);
+  const unit = (match[2] || "s").toLowerCase();
+  if (unit === "ms") return val / 1000;
+  if (unit === "m") return val * 60;
+  if (unit === "h") return val * 3600;
+  return val;
+}
+
+const STAGE_ACTIVE_SEC =
+  parseDurationToSeconds(STAGE_RAMP_UP) + parseDurationToSeconds(STAGE_DURATION);
 
 // ─── k6 Options ───────────────────────────────────────────────────────────────
 export const options = buildOptions();
@@ -88,6 +117,38 @@ function buildOptions() {
     step_get_by_slug_ms: ["p(95)<1000"],
     step_stock_query_ms: ["p(95)<1000"],
   };
+
+  if (TEST_MODE === "stepped_vus") {
+    const scenarios = {};
+    const stepWindowSec = Math.ceil(STAGE_ACTIVE_SEC) + STAGE_COOLDOWN_SEC;
+
+    STAGES.forEach((targetVUs, idx) => {
+      const scenarioName = `vus_${targetVUs}`;
+      const startTimeSec = idx * stepWindowSec;
+      scenarios[scenarioName] = {
+        executor: "ramping-vus",
+        startTime: `${startTimeSec}s`,
+        startVUs: 0,
+        gracefulStop: `${STAGE_COOLDOWN_SEC}s`,
+        stages: [
+          { duration: STAGE_RAMP_UP, target: targetVUs },
+          { duration: STAGE_DURATION, target: targetVUs },
+        ],
+      };
+
+      // Khai báo threshold không chặn để k6 xuất metrics riêng cho từng mốc VUs vào handleSummary
+      thresholds[`iterations{scenario:${scenarioName}}`] = ["count>=0"];
+      thresholds[`http_reqs{scenario:${scenarioName}}`] = ["count>=0"];
+      thresholds[`http_req_duration{scenario:${scenarioName}}`] = ["p(95)>=0"];
+      thresholds[`orders_created_total{scenario:${scenarioName}}`] = ["count>=0"];
+      thresholds[`orders_failed_total{scenario:${scenarioName}}`] = ["count>=0"];
+      thresholds[`error_rate{scenario:${scenarioName}}`] = ["rate>=0"];
+      thresholds[`order_success_rate{scenario:${scenarioName}}`] = ["rate>=0"];
+      thresholds[`step_create_order_ms{scenario:${scenarioName}}`] = ["p(95)>=0"];
+    });
+
+    return { scenarios, thresholds };
+  }
 
   if (TEST_MODE === "fixed_iterations") {
     return {
@@ -120,7 +181,9 @@ function buildOptions() {
   };
 }
 
-// ─── Helper Functions ─────────────────────────────────────────────────────────
+function scenarioTags() {
+  return { scenario: exec.scenario.name };
+}
 
 /**
  * Lấy dữ liệu test cho VU hiện tại.
@@ -171,16 +234,17 @@ function parseResponse(res, label) {
 
   const ok = isHttp2xx && isBodyOk;
 
+  const tags = scenarioTags();
   if (isBusinessConflict || (isHttp2xx && !isBodyOk)) {
     // Lỗi nghiệp vụ (vd: hết vé 409), không tính là lỗi hạ tầng
-    businessErrors.add(1);
-    errorRate.add(0);
+    businessErrors.add(1, tags);
+    errorRate.add(0, tags);
   } else if (!isHttp2xx) {
     // Lỗi hạ tầng / HTTP thật sự (timeout, connection refused, 5xx, ...)
-    apiErrors.add(1);
-    errorRate.add(1);
+    apiErrors.add(1, tags);
+    errorRate.add(1, tags);
   } else {
-    errorRate.add(0);
+    errorRate.add(0, tags);
   }
 
   return { ok, httpStatus: res.status, code: bodyCode, data: body?.data, raw: res.body };
@@ -323,7 +387,7 @@ export default function () {
         tags: { step: "create_order" },
       }
     );
-    createOrderDuration.add(res.timings.duration);
+    createOrderDuration.add(res.timings.duration, scenarioTags());
 
     const r = parseResponse(res, "Create Order VIP");
     orderVipCreated = check(res, {
@@ -332,11 +396,11 @@ export default function () {
     });
 
     if (orderVipCreated) {
-      orderCreated.add(1);
-      orderSuccessRate.add(1);
+      orderCreated.add(1, scenarioTags());
+      orderSuccessRate.add(1, scenarioTags());
     } else {
-      orderFailed.add(1);
-      orderSuccessRate.add(0);
+      orderFailed.add(1, scenarioTags());
+      orderSuccessRate.add(0, scenarioTags());
     }
   });
 
@@ -381,7 +445,7 @@ export default function () {
         tags: { step: "create_order_ga" },
       }
     );
-    createOrderDuration.add(res.timings.duration);
+    createOrderDuration.add(res.timings.duration, scenarioTags());
 
     const r = parseResponse(res, "Create Order GA");
     const orderGaCreated = check(res, {
@@ -390,11 +454,11 @@ export default function () {
     });
 
     if (orderGaCreated) {
-      orderCreated.add(1);
-      orderSuccessRate.add(1);
+      orderCreated.add(1, scenarioTags());
+      orderSuccessRate.add(1, scenarioTags());
     } else {
-      orderFailed.add(1);
-      orderSuccessRate.add(0);
+      orderFailed.add(1, scenarioTags());
+      orderSuccessRate.add(0, scenarioTags());
     }
   });
 
@@ -450,14 +514,71 @@ export function handleSummary(data) {
 
   const p = (s) => s.padEnd(44);
 
+  const stageBreakdown = [];
+  let stageSection = "";
+  if (TEST_MODE === "stepped_vus") {
+    const rows = STAGES.map((targetVUs) => {
+      const s = `vus_${targetVUs}`;
+      const iters = v(`iterations{scenario:${s}}`)?.count ?? 0;
+      const reqs = v(`http_reqs{scenario:${s}}`)?.count ?? 0;
+      const stageRps = STAGE_ACTIVE_SEC > 0 ? reqs / STAGE_ACTIVE_SEC : 0;
+      const durAvg = v(`http_req_duration{scenario:${s}}`)?.avg ?? 0;
+      const durP95 = v(`http_req_duration{scenario:${s}}`)?.["p(95)"] ?? 0;
+      const ordP95 = v(`step_create_order_ms{scenario:${s}}`)?.["p(95)"] ?? 0;
+      const ordOk = v(`orders_created_total{scenario:${s}}`)?.count ?? 0;
+      const ordFail = v(`orders_failed_total{scenario:${s}}`)?.count ?? 0;
+      const ordRate = (v(`order_success_rate{scenario:${s}}`)?.rate ?? 0) * 100;
+      const errPct = (v(`error_rate{scenario:${s}}`)?.rate ?? 0) * 100;
+
+      stageBreakdown.push({
+        vus: targetVUs,
+        scenario: s,
+        iterations: iters,
+        http_reqs: reqs,
+        rps: Number(stageRps.toFixed(2)),
+        http_req_duration_avg_ms: Number(durAvg.toFixed(2)),
+        http_req_duration_p95_ms: Number(durP95.toFixed(2)),
+        create_order_p95_ms: Number(ordP95.toFixed(2)),
+        orders_created: ordOk,
+        orders_failed: ordFail,
+        order_success_rate_pct: Number(ordRate.toFixed(2)),
+        error_rate_pct: Number(errPct.toFixed(2)),
+      });
+
+      return (
+        `║  ${String(targetVUs).padStart(5)} VUs │ ` +
+        `${String(iters).padStart(6)} iters │ ` +
+        `${String(reqs).padStart(7)} reqs (${stageRps.toFixed(1).padStart(6)} rps) │ ` +
+        `avg ${durAvg.toFixed(0).padStart(5)}ms │ ` +
+        `p95 ${durP95.toFixed(0).padStart(5)}ms │ ` +
+        `order p95 ${ordP95.toFixed(0).padStart(5)}ms │ ` +
+        `OK ${ordOk}/${ordOk + ordFail} (${ordRate.toFixed(1)}%) │ ` +
+        `err ${errPct.toFixed(1)}%`
+      );
+    });
+
+    stageSection = `
+╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+║  BÁO CÁO CHI TIẾT THEO TỪNG MỐC VUs (${STAGE_RAMP_UP} ramp + ${STAGE_DURATION} giữ tải / mốc)                                                  ║
+╠════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╣
+${rows.join("\n")}
+╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+`;
+  }
+
+  const configLabel =
+    TEST_MODE === "stepped_vus"
+      ? `${STAGES.join(" -> ")} (${STAGE_DURATION}/mốc)`
+      : String(VUS);
+
   const summary = `
 ╔════════════════════════════════════════════════════════════════╗
 ║           k6 LOAD TEST REPORT – Luồng Đặt Vé                 ║
 ╠════════════════════════════════════════════════════════════════╣
 ║  Cấu hình                                                      ║
 ║    Mode        : ${p(TEST_MODE)}║
-║    VUs         : ${p(String(VUS))}║
-║    Duration    : ${p(String(DURATION))}║
+║    VUs         : ${p(configLabel)}║
+║    Duration    : ${p(TEST_MODE === "stepped_vus" ? `${STAGE_RAMP_UP} ramp + ${STAGE_DURATION} hold` : String(DURATION))}║
 ╠════════════════════════════════════════════════════════════════╣
 ║  Volume & Throughput                                           ║
 ║    Iterations  : ${p(String(totalIter))}║
@@ -493,14 +614,17 @@ export function handleSummary(data) {
 ╚════════════════════════════════════════════════════════════════╝
 `;
 
-  console.log(summary);
+  const fullSummary = summary + stageSection;
+  console.log(fullSummary);
 
   // Timestamp để không ghi đè file cũ
   const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 
+  const jsonReport = stageBreakdown.length > 0 ? { ...data, stage_breakdown: stageBreakdown } : data;
+
   return {
-    stdout: summary + "\n" + textSummary(data, { indent: "  ", enableColors: true }),
-    [`${REPORT_DIR}/summary-${ts}.json`]: JSON.stringify(data, null, 2),
+    stdout: fullSummary + "\n" + textSummary(data, { indent: "  ", enableColors: true }),
+    [`${REPORT_DIR}/summary-${ts}.json`]: JSON.stringify(jsonReport, null, 2),
     [`${REPORT_DIR}/report-${ts}.html`]: htmlReport(data, { title: `Ticket Booking Load Test – ${ts}` }),
   };
 }

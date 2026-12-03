@@ -12,6 +12,7 @@ import (
 	pbEvent "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/event"
 	pbInventory "github.com/TranVinhHien/ticket-date/be/common/grpc/pb/inventory"
 	"github.com/TranVinhHien/ticket-date/be/common/kafka/events"
+	"github.com/TranVinhHien/ticket-date/be/order-service/internal/cache"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/database/db"
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/handlers/dto"
 	"github.com/google/uuid"
@@ -181,7 +182,7 @@ type mockDBTX struct {
 	status                string
 	items                 []db.OrderItem
 	orders                map[uuid.UUID]db.Order
-	idempotencyKeys       map[string]db.OrderIdempotencyKey
+	orderByIdempKey       map[string]uuid.UUID
 }
 
 type mockRow struct {
@@ -235,22 +236,43 @@ func (r *mockOrderItemsRows) Scan(dest ...any) error {
 }
 
 func (m *mockDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
-	if strings.Contains(query, "DELETE FROM order_idempotency_keys") {
-		userID := args[0].(uuid.UUID)
-		key := args[1].(string)
-		orderID := args[2].(uuid.UUID)
-		mapKey := userID.String() + ":" + key
-		if m.idempotencyKeys != nil {
-			if rec, exists := m.idempotencyKeys[mapKey]; exists && rec.OrderID == orderID {
-				delete(m.idempotencyKeys, mapKey)
-			}
-		}
-		return pgconn.NewCommandTag("DELETE 1"), nil
-	}
 	return pgconn.NewCommandTag(""), nil
 }
 
 func (m *mockDBTX) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(query, "INSERT INTO order_items") {
+		ids := args[0].([]uuid.UUID)
+		orderID := args[1].(uuid.UUID)
+		ticketTypeIDs := args[2].([]uuid.UUID)
+		ticketTypeNames := args[3].([]string)
+		skus := args[4].([]string)
+		quantities := args[5].([]int32)
+		unitPrices := args[6].([]int64)
+		subtotals := args[7].([]int64)
+		createdBy := args[8].(*uuid.UUID)
+
+		now := time.Now()
+		inserted := make([]db.OrderItem, len(ids))
+		for i := range ids {
+			item := db.OrderItem{
+				ID:             ids[i],
+				OrderID:        orderID,
+				TicketTypeID:   ticketTypeIDs[i],
+				TicketTypeName: ticketTypeNames[i],
+				Sku:            skus[i],
+				Quantity:       quantities[i],
+				UnitPrice:      unitPrices[i],
+				Subtotal:       subtotals[i],
+				CreatedBy:      createdBy,
+				CreatedAt:      now,
+				UpdatedBy:      createdBy,
+				UpdatedAt:      now,
+			}
+			m.items = append(m.items, item)
+			inserted[i] = item
+		}
+		return &mockOrderItemsRows{items: inserted}, nil
+	}
 	if strings.Contains(query, "FROM order_items") {
 		orderID := args[0].(uuid.UUID)
 		var matched []db.OrderItem
@@ -276,6 +298,21 @@ func (m *mockDBTX) QueryRow(ctx context.Context, query string, args ...any) pgx.
 		expiresAt := args[6].(*time.Time)
 		paidAt := args[7].(*time.Time)
 		createdBy := args[8].(*uuid.UUID)
+		idempotencyKey := args[9].(*string)
+
+		if idempotencyKey != nil && *idempotencyKey != "" {
+			if m.orderByIdempKey == nil {
+				m.orderByIdempKey = make(map[string]uuid.UUID)
+			}
+			if _, dup := m.orderByIdempKey[*idempotencyKey]; dup {
+				return &mockRow{
+					scanFn: func(dest ...any) error {
+						return &pgconn.PgError{Code: "23505", ConstraintName: "uq_orders_idempotency_key"}
+					},
+				}
+			}
+			m.orderByIdempKey[*idempotencyKey] = orderID
+		}
 
 		m.createdOrderID = orderID
 		m.createdOrderCode = orderCode
@@ -392,54 +429,21 @@ func (m *mockDBTX) QueryRow(ctx context.Context, query string, args ...any) pgx.
 		}
 	}
 
-	// 4. AcquireOrderIdempotencyKey
-	if strings.Contains(query, "INSERT INTO order_idempotency_keys") {
-		userID := args[0].(uuid.UUID)
-		key := args[1].(string)
-		orderID := args[2].(uuid.UUID)
-		expiresAt := args[3].(time.Time)
-		if m.idempotencyKeys == nil {
-			m.idempotencyKeys = make(map[string]db.OrderIdempotencyKey)
-		}
-		mapKey := userID.String() + ":" + key
-		if existing, exists := m.idempotencyKeys[mapKey]; exists && existing.ExpiresAt.After(time.Now()) {
-			return &mockRow{
-				scanFn: func(dest ...any) error {
-					*dest[0].(*uuid.UUID) = existing.UserID
-					*dest[1].(*string) = existing.Key
-					*dest[2].(*uuid.UUID) = existing.OrderID
-					*dest[3].(*time.Time) = existing.CreatedAt
-					*dest[4].(*time.Time) = existing.ExpiresAt
-					*dest[5].(*bool) = false
-					return nil
-				},
-			}
-		}
-		rec := db.OrderIdempotencyKey{
-			UserID:    userID,
-			Key:       key,
-			OrderID:   orderID,
-			CreatedAt: time.Now(),
-			ExpiresAt: expiresAt,
-		}
-		m.idempotencyKeys[mapKey] = rec
-		return &mockRow{
-			scanFn: func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = rec.UserID
-				*dest[1].(*string) = rec.Key
-				*dest[2].(*uuid.UUID) = rec.OrderID
-				*dest[3].(*time.Time) = rec.CreatedAt
-				*dest[4].(*time.Time) = rec.ExpiresAt
-				*dest[5].(*bool) = true
-				return nil
-			},
-		}
-	}
-
-	// 5. GetOrderByID
+	// 4. GetOrderByIdempotencyKey / GetOrderByID
 	if strings.Contains(query, "FROM orders") {
-		orderID := args[0].(uuid.UUID)
-		o, exists := m.orders[orderID]
+		var o db.Order
+		var exists bool
+		if strings.Contains(query, "idempotency_key = $1") {
+			keyPtr := args[0].(*string)
+			if keyPtr != nil && m.orderByIdempKey != nil {
+				if oid, ok := m.orderByIdempKey[*keyPtr]; ok {
+					o, exists = m.orders[oid]
+				}
+			}
+		} else {
+			orderID := args[0].(uuid.UUID)
+			o, exists = m.orders[orderID]
+		}
 		if !exists {
 			return &mockRow{
 				scanFn: func(dest ...any) error {
@@ -967,36 +971,32 @@ func TestCreateOrder_IdempotencyKey_ReplaysCachedResponse(t *testing.T) {
 	if secondResp.ID != firstResp.ID || secondResp.OrderCode != firstResp.OrderCode {
 		t.Fatalf("expected replayed order %s (%s), got %s (%s)", firstResp.ID, firstResp.OrderCode, secondResp.ID, secondResp.OrderCode)
 	}
-	if eventCalls != 1 || deductCalls != 1 || txCalls != 1 {
-		t.Fatalf("expected downstream/tx called once, got event=%d deduct=%d tx=%d", eventCalls, deductCalls, txCalls)
+	if eventCalls != 1 || txCalls != 2 {
+		t.Fatalf("expected event cached (1) and tx attempted twice (2), got event=%d deduct=%d tx=%d", eventCalls, deductCalls, txCalls)
 	}
 
-	// Different user with the same key must create a separate order (scoped by user_id)
+	// Unique index is on idempotency_key globally, so same key replays the existing order
 	otherUserResp, err := service.CreateOrder(context.Background(), uuid.New(), req)
 	if err != nil {
 		t.Fatalf("other user CreateOrder failed: %v", err)
 	}
-	if otherUserResp.ID == firstResp.ID {
-		t.Fatalf("expected different user to receive distinct order ID")
+	if otherUserResp.ID != firstResp.ID {
+		t.Fatalf("expected same idempotency_key to replay existing order %s, got %s", firstResp.ID, otherUserResp.ID)
 	}
 }
 
 func TestCreateOrder_IdempotencyKey_InProgressReturnsConflict(t *testing.T) {
 	userID := uuid.New()
 	key := "idem-in-progress"
-	mockDB := &mockDBTX{
-		idempotencyKeys: map[string]db.OrderIdempotencyKey{
-			userID.String() + ":" + key: {
-				UserID:    userID,
-				Key:       key,
-				OrderID:   uuid.New(), // pre-generated, order not committed in DB yet
-				ExpiresAt: time.Now().Add(1 * time.Hour),
-			},
-		},
-	}
+	mockDB := &mockDBTX{}
 	queries := db.New(mockDB)
 	repo := &mockOrderRepo{
 		queriesFn: func() *db.Queries { return queries },
+	}
+	memCache := cache.NewMemoryCache(time.Minute, time.Minute)
+	acquired, err := memCache.AcquireLock(context.Background(), "idemp:order:"+key, 15*time.Second)
+	if err != nil || !acquired {
+		t.Fatalf("failed to pre-acquire lock: %v", err)
 	}
 
 	deductCalled := false
@@ -1007,8 +1007,8 @@ func TestCreateOrder_IdempotencyKey_InProgressReturnsConflict(t *testing.T) {
 		},
 	}
 
-	service := NewOrderService(repo, nil, invClient, &mockEventClient{})
-	_, err := service.CreateOrder(context.Background(), userID, dto.CreateOrderRequest{
+	service := NewOrderService(repo, memCache, invClient, &mockEventClient{})
+	_, err = service.CreateOrder(context.Background(), userID, dto.CreateOrderRequest{
 		IdempotencyKey: key,
 		Items:          []dto.CreateOrderItemRequest{{TicketTypeID: uuid.New(), Quantity: 1}},
 	})
@@ -1075,5 +1075,50 @@ func TestCreateOrder_IdempotencyKey_TooLong(t *testing.T) {
 	})
 	if !errors.Is(err, dto.ErrInvalidIdempotencyKey) {
 		t.Fatalf("expected ErrInvalidIdempotencyKey, got %v", err)
+	}
+}
+
+func TestCreateOrder_TicketTypeInMemoryCache(t *testing.T) {
+	ticketTypeID := uuid.New()
+	eventCalls := 0
+	mockDB := &mockDBTX{}
+	repo := &mockOrderRepo{
+		queriesFn: func() *db.Queries {
+			return db.New(mockDB)
+		},
+		execTxFn: func(ctx context.Context, fn func(q *db.Queries) error) error {
+			return fn(db.New(mockDB))
+		},
+	}
+	eventClient := &mockEventClient{
+		getTicketTypesFn: func(ctx context.Context, req *pbEvent.GetTicketTypesRequest, opts ...grpc.CallOption) (*pbEvent.GetTicketTypesResponse, error) {
+			eventCalls++
+			return &pbEvent.GetTicketTypesResponse{
+				TicketTypes: []*pbEvent.TicketTypeDetail{
+					{
+						Id:       ticketTypeID.String(),
+						Name:     "VIP",
+						Sku:      "VIP-01",
+						Price:    500000,
+						Currency: "VND",
+					},
+				},
+			}, nil
+		},
+	}
+
+	service := NewOrderService(repo, nil, &mockInventoryClient{}, eventClient)
+	req := dto.CreateOrderRequest{
+		Items: []dto.CreateOrderItemRequest{{TicketTypeID: ticketTypeID, Quantity: 2}},
+	}
+
+	if _, err := service.CreateOrder(context.Background(), uuid.New(), req); err != nil {
+		t.Fatalf("first CreateOrder failed: %v", err)
+	}
+	if _, err := service.CreateOrder(context.Background(), uuid.New(), req); err != nil {
+		t.Fatalf("second CreateOrder failed: %v", err)
+	}
+	if eventCalls != 1 {
+		t.Fatalf("expected EventService.GetTicketTypes to be called once due to 60s in-memory cache, got %d", eventCalls)
 	}
 }

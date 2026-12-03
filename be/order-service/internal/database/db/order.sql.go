@@ -23,25 +23,27 @@ INSERT INTO orders (
     expires_at,
     paid_at,
     created_by,
+    idempotency_key,
     created_at,
     updated_by,
     updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), $9, NOW()
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), $9, NOW()
 )
 RETURNING id, user_id, order_code, total_amount, currency, status, expires_at, paid_at, created_by, created_at, updated_by, updated_at, deleted_by, deleted_at, message
 `
 
 type CreateOrderParams struct {
-	ID          uuid.UUID  `json:"id"`
-	UserID      uuid.UUID  `json:"user_id"`
-	OrderCode   string     `json:"order_code"`
-	TotalAmount int64      `json:"total_amount"`
-	Currency    string     `json:"currency"`
-	Status      string     `json:"status"`
-	ExpiresAt   *time.Time `json:"expires_at"`
-	PaidAt      *time.Time `json:"paid_at"`
-	CreatedBy   *uuid.UUID `json:"created_by"`
+	ID             uuid.UUID  `json:"id"`
+	UserID         uuid.UUID  `json:"user_id"`
+	OrderCode      string     `json:"order_code"`
+	TotalAmount    int64      `json:"total_amount"`
+	Currency       string     `json:"currency"`
+	Status         string     `json:"status"`
+	ExpiresAt      *time.Time `json:"expires_at"`
+	PaidAt         *time.Time `json:"paid_at"`
+	CreatedBy      *uuid.UUID `json:"created_by"`
+	IdempotencyKey *string    `json:"idempotency_key"`
 }
 
 func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order, error) {
@@ -55,6 +57,7 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		arg.ExpiresAt,
 		arg.PaidAt,
 		arg.CreatedBy,
+		arg.IdempotencyKey,
 	)
 	var i Order
 	err := row.Scan(
@@ -139,6 +142,94 @@ func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams
 		&i.DeletedAt,
 	)
 	return i, err
+}
+
+const createOrderItemsBatch = `-- name: CreateOrderItemsBatch :many
+INSERT INTO order_items (
+    id,
+    order_id,
+    ticket_type_id,
+    ticket_type_name,
+    sku,
+    quantity,
+    unit_price,
+    subtotal,
+    created_by,
+    created_at,
+    updated_by,
+    updated_at
+)
+SELECT
+    unnest($1::uuid[]),
+    $2,
+    unnest($3::uuid[]),
+    unnest($4::text[]),
+    unnest($5::text[]),
+    unnest($6::int[]),
+    unnest($7::bigint[]),
+    unnest($8::bigint[]),
+    $9,
+    NOW(),
+    $9,
+    NOW()
+RETURNING id, order_id, ticket_type_id, ticket_type_name, sku, quantity, unit_price, subtotal, created_by, created_at, updated_by, updated_at, deleted_by, deleted_at
+`
+
+type CreateOrderItemsBatchParams struct {
+	IDs             []uuid.UUID `json:"ids"`
+	OrderID         uuid.UUID   `json:"order_id"`
+	TicketTypeIDs   []uuid.UUID `json:"ticket_type_ids"`
+	TicketTypeNames []string    `json:"ticket_type_names"`
+	Skus            []string    `json:"skus"`
+	Quantities      []int32     `json:"quantities"`
+	UnitPrices      []int64     `json:"unit_prices"`
+	Subtotals       []int64     `json:"subtotals"`
+	CreatedBy       *uuid.UUID  `json:"created_by"`
+}
+
+func (q *Queries) CreateOrderItemsBatch(ctx context.Context, arg CreateOrderItemsBatchParams) ([]OrderItem, error) {
+	rows, err := q.db.Query(ctx, createOrderItemsBatch,
+		arg.IDs,
+		arg.OrderID,
+		arg.TicketTypeIDs,
+		arg.TicketTypeNames,
+		arg.Skus,
+		arg.Quantities,
+		arg.UnitPrices,
+		arg.Subtotals,
+		arg.CreatedBy,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrderItem
+	for rows.Next() {
+		var i OrderItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.TicketTypeID,
+			&i.TicketTypeName,
+			&i.Sku,
+			&i.Quantity,
+			&i.UnitPrice,
+			&i.Subtotal,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+			&i.DeletedBy,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const createOutboxEvent = `-- name: CreateOutboxEvent :one
@@ -338,74 +429,33 @@ func (q *Queries) ListOrdersByUserID(ctx context.Context, arg ListOrdersByUserID
 	return items, nil
 }
 
-const acquireOrderIdempotencyKey = `-- name: AcquireOrderIdempotencyKey :one
-WITH ins AS (
-    INSERT INTO order_idempotency_keys (
-        user_id,
-        key,
-        order_id,
-        expires_at
-    ) VALUES (
-        $1, $2, $3, $4
-    )
-    ON CONFLICT (user_id, key) DO UPDATE
-        SET order_id = EXCLUDED.order_id,
-            created_at = NOW(),
-            expires_at = EXCLUDED.expires_at
-    WHERE order_idempotency_keys.expires_at <= NOW()
-    RETURNING user_id, key, order_id, created_at, expires_at, TRUE AS acquired
-)
-SELECT user_id, key, order_id, created_at, expires_at, acquired FROM ins
-UNION ALL
-SELECT user_id, key, order_id, created_at, expires_at, FALSE AS acquired
-FROM order_idempotency_keys
-WHERE user_id = $1 AND key = $2 AND NOT EXISTS (SELECT 1 FROM ins)
+const getOrderByIdempotencyKey = `-- name: GetOrderByIdempotencyKey :one
+SELECT id, user_id, order_code, total_amount, currency, status, expires_at, paid_at, created_by, created_at, updated_by, updated_at, deleted_by, deleted_at, message FROM orders
+WHERE idempotency_key = $1 AND deleted_at IS NULL
+LIMIT 1
 `
 
-type AcquireOrderIdempotencyKeyParams struct {
-	UserID    uuid.UUID `json:"user_id"`
-	Key       string    `json:"key"`
-	OrderID   uuid.UUID `json:"order_id"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
-type AcquireOrderIdempotencyKeyRow struct {
-	UserID    uuid.UUID `json:"user_id"`
-	Key       string    `json:"key"`
-	OrderID   uuid.UUID `json:"order_id"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
-	Acquired  bool      `json:"acquired"`
-}
-
-func (q *Queries) AcquireOrderIdempotencyKey(ctx context.Context, arg AcquireOrderIdempotencyKeyParams) (AcquireOrderIdempotencyKeyRow, error) {
-	row := q.db.QueryRow(ctx, acquireOrderIdempotencyKey, arg.UserID, arg.Key, arg.OrderID, arg.ExpiresAt)
-	var i AcquireOrderIdempotencyKeyRow
+func (q *Queries) GetOrderByIdempotencyKey(ctx context.Context, idempotencyKey *string) (Order, error) {
+	row := q.db.QueryRow(ctx, getOrderByIdempotencyKey, idempotencyKey)
+	var i Order
 	err := row.Scan(
+		&i.ID,
 		&i.UserID,
-		&i.Key,
-		&i.OrderID,
-		&i.CreatedAt,
+		&i.OrderCode,
+		&i.TotalAmount,
+		&i.Currency,
+		&i.Status,
 		&i.ExpiresAt,
-		&i.Acquired,
+		&i.PaidAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+		&i.DeletedBy,
+		&i.DeletedAt,
+		&i.Message,
 	)
 	return i, err
-}
-
-const deleteOrderIdempotencyKey = `-- name: DeleteOrderIdempotencyKey :exec
-DELETE FROM order_idempotency_keys
-WHERE user_id = $1 AND key = $2 AND order_id = $3
-`
-
-type DeleteOrderIdempotencyKeyParams struct {
-	UserID  uuid.UUID `json:"user_id"`
-	Key     string    `json:"key"`
-	OrderID uuid.UUID `json:"order_id"`
-}
-
-func (q *Queries) DeleteOrderIdempotencyKey(ctx context.Context, arg DeleteOrderIdempotencyKeyParams) error {
-	_, err := q.db.Exec(ctx, deleteOrderIdempotencyKey, arg.UserID, arg.Key, arg.OrderID)
-	return err
 }
 
 const listOrdersByStatus = `-- name: ListOrdersByStatus :many

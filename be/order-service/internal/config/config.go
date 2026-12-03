@@ -49,10 +49,12 @@ type HttpServerConfig struct {
 }
 
 type GRPCClientConfig struct {
-	InventoryHost string `mapstructure:"inventory_host"`
-	InventoryPort int    `mapstructure:"inventory_port"`
-	EventHost     string `mapstructure:"event_host"`
-	EventPort     int    `mapstructure:"event_port"`
+	InventoryHost     string `mapstructure:"inventory_host"`
+	InventoryPort     int    `mapstructure:"inventory_port"`
+	InventoryPoolSize int    `mapstructure:"inventory_pool_size"`
+	EventHost         string `mapstructure:"event_host"`
+	EventPort         int    `mapstructure:"event_port"`
+	EventPoolSize     int    `mapstructure:"event_pool_size"`
 }
 
 type LoggerConfig struct {

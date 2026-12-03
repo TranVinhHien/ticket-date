@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	grpcErrors "github.com/TranVinhHien/ticket-date/be/common/grpc/errors"
@@ -23,6 +24,7 @@ import (
 	"github.com/TranVinhHien/ticket-date/be/order-service/internal/repository"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -33,8 +35,9 @@ const (
 
 	DefaultIdempotencyTTL = 24 * time.Hour
 
-	DefaultCompensateTTL = 5 * time.Second
-	MaxIdempotencyKeyLen = 64
+	DefaultCompensateTTL      = 5 * time.Second
+	MaxIdempotencyKeyLen      = 64
+	DefaultTicketTypeCacheTTL = 60 * time.Second
 )
 
 type OrderService interface {
@@ -47,9 +50,54 @@ type OrderService interface {
 	HandlePaymentSucceeded(ctx context.Context, eventID string, payload events.PaymentSucceededPayload) error
 }
 
+type cachedTicketType struct {
+	detail    *pbEvent.TicketTypeDetail
+	expiresAt time.Time
+}
+
+type ticketTypeMemCache struct {
+	mu    sync.RWMutex
+	items map[uuid.UUID]cachedTicketType
+	ttl   time.Duration
+}
+
+func newTicketTypeMemCache(ttl time.Duration) *ticketTypeMemCache {
+	if ttl <= 0 {
+		ttl = DefaultTicketTypeCacheTTL
+	}
+	return &ticketTypeMemCache{
+		items: make(map[uuid.UUID]cachedTicketType),
+		ttl:   ttl,
+	}
+}
+
+func (c *ticketTypeMemCache) get(id uuid.UUID) (*pbEvent.TicketTypeDetail, bool) {
+	now := time.Now()
+	c.mu.RLock()
+	entry, ok := c.items[id]
+	c.mu.RUnlock()
+	if !ok || now.After(entry.expiresAt) {
+		return nil, false
+	}
+	return entry.detail, true
+}
+
+func (c *ticketTypeMemCache) set(id uuid.UUID, detail *pbEvent.TicketTypeDetail) {
+	if detail == nil {
+		return
+	}
+	c.mu.Lock()
+	c.items[id] = cachedTicketType{
+		detail:    detail,
+		expiresAt: time.Now().Add(c.ttl),
+	}
+	c.mu.Unlock()
+}
+
 type orderService struct {
 	repo            repository.OrderRepository
 	cache           cache.Cache
+	ticketCache     *ticketTypeMemCache
 	inventoryClient pbInventory.InventoryServiceClient
 	eventClient     pbEvent.EventServiceClient
 }
@@ -63,6 +111,7 @@ func NewOrderService(
 	return &orderService{
 		repo:            repo,
 		cache:           cache,
+		ticketCache:     newTicketTypeMemCache(DefaultTicketTypeCacheTTL),
 		inventoryClient: inventoryClient,
 		eventClient:     eventClient,
 	}
@@ -149,22 +198,48 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 
 	orderID := uuid.New()
 
-	if idempotencyKey != "" && s.repo.Queries() != nil {
-		replayed, _, err := s.acquireOrReplayIdempotency(ctx, userID, idempotencyKey, orderID)
-		if err != nil {
-			return nil, err
-		}
-		if replayed != nil {
-			logging.L().Info(ctx, "Replaying existing order for idempotency key", commonlogger.Fields{"order_id": replayed.ID.String()})
-			return replayed, nil
+	var idempotencyKeyPtr *string
+	if idempotencyKey != "" {
+		idempotencyKeyPtr = &idempotencyKey
+		if s.cache != nil {
+			lockKey := "idemp:order:" + idempotencyKey
+			acquired, lockErr := s.cache.AcquireLock(ctx, lockKey, 15*time.Second)
+			if lockErr == nil {
+				if !acquired {
+					if existing, replayErr := s.replayOrderByIdempotencyKey(ctx, idempotencyKeyPtr); replayErr == nil && existing != nil {
+						logging.L().Info(ctx, "Replaying existing order for idempotency key", commonlogger.Fields{"order_id": existing.ID.String()})
+						return existing, nil
+					}
+					return nil, dto.ErrOrderInProgress
+				}
+				defer func() {
+					_ = s.cache.ReleaseLock(context.WithoutCancel(ctx), lockKey)
+				}()
+			}
 		}
 	}
 
-	// Fetch ticket types details from Event Service via gRPC
-	ticketMap := make(map[uuid.UUID]*pbEvent.TicketTypeDetail)
-	if s.eventClient != nil {
-		idStrs := make([]string, len(uniqueTicketTypeIDs))
-		for i, id := range uniqueTicketTypeIDs {
+	// Fetch ticket types details from in-memory cache (60s TTL), fallback to Event Service via gRPC
+	ticketMap := make(map[uuid.UUID]*pbEvent.TicketTypeDetail, len(uniqueTicketTypeIDs))
+	var missingTicketTypeIDs []uuid.UUID
+	for _, id := range uniqueTicketTypeIDs {
+		if s.ticketCache != nil {
+			if cached, ok := s.ticketCache.get(id); ok {
+				ticketMap[id] = cached
+				continue
+			}
+		}
+		missingTicketTypeIDs = append(missingTicketTypeIDs, id)
+	}
+
+	if len(missingTicketTypeIDs) > 0 {
+		if s.eventClient == nil {
+			logging.L().Error(ctx, "GRPC_CLIENT_MISSING", errors.New("eventClient is nil"), "EventService client not initialized")
+			return nil, errors.New("event service client not available")
+		}
+
+		idStrs := make([]string, len(missingTicketTypeIDs))
+		for i, id := range missingTicketTypeIDs {
 			idStrs[i] = id.String()
 		}
 
@@ -184,24 +259,24 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 			id, err := uuid.Parse(tt.Id)
 			if err == nil {
 				ticketMap[id] = tt
+				if s.ticketCache != nil {
+					s.ticketCache.set(id, tt)
+				}
 			}
 		}
+	}
 
-		// Verify all requested ticket types exist and have non-negative prices
-		for _, id := range uniqueTicketTypeIDs {
-			tt, exists := ticketMap[id]
-			if !exists || tt == nil {
-				logging.L().Warn(ctx, "Ticket type not found in EventService", commonlogger.Fields{"ticket_type_id": id.String()})
-				return nil, fmt.Errorf("%w: %s", dto.ErrTicketTypeNotFound, id.String())
-			}
-			if tt.Price < 0 {
-				logging.L().Warn(ctx, "Invalid negative unit price", commonlogger.Fields{"ticket_type_id": id.String(), "price": tt.Price})
-				return nil, dto.ErrInvalidUnitPrice
-			}
+	// Verify all requested ticket types exist and have non-negative prices
+	for _, id := range uniqueTicketTypeIDs {
+		tt, exists := ticketMap[id]
+		if !exists || tt == nil {
+			logging.L().Warn(ctx, "Ticket type not found in EventService", commonlogger.Fields{"ticket_type_id": id.String()})
+			return nil, fmt.Errorf("%w: %s", dto.ErrTicketTypeNotFound, id.String())
 		}
-	} else {
-		logging.L().Error(ctx, "GRPC_CLIENT_MISSING", errors.New("eventClient is nil"), "EventService client not initialized")
-		return nil, errors.New("event service client not available")
+		if tt.Price < 0 {
+			logging.L().Warn(ctx, "Invalid negative unit price", commonlogger.Fields{"ticket_type_id": id.String(), "price": tt.Price})
+			return nil, dto.ErrInvalidUnitPrice
+		}
 	}
 
 	// Determine currency & calculate total amount
@@ -268,44 +343,54 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 	err := s.repo.ExecTx(ctx, func(q *db.Queries) error {
 		// 1. Insert order
 		createdOrder, err := q.CreateOrder(ctx, db.CreateOrderParams{
-			ID:          orderID,
-			UserID:      userID,
-			OrderCode:   orderCode,
-			TotalAmount: totalAmount,
-			Currency:    currency,
-			Status:      "PENDING",
-			ExpiresAt:   &expiresAt,
-			PaidAt:      nil,
-			CreatedBy:   &userID,
+			ID:             orderID,
+			UserID:         userID,
+			OrderCode:      orderCode,
+			TotalAmount:    totalAmount,
+			Currency:       currency,
+			Status:         "PENDING",
+			ExpiresAt:      &expiresAt,
+			PaidAt:         nil,
+			CreatedBy:      &userID,
+			IdempotencyKey: idempotencyKeyPtr,
 		})
 		if err != nil {
 			return fmt.Errorf("create order: %w", err)
 		}
 
-		// 2. Insert order items
-		var itemResponses []dto.OrderItemResponse
-		for _, id := range uniqueTicketTypeIDs {
+		// 2. Batch insert order items (single round-trip inside the transaction)
+		n := len(uniqueTicketTypeIDs)
+		batchParams := db.CreateOrderItemsBatchParams{
+			IDs:             make([]uuid.UUID, n),
+			OrderID:         orderID,
+			TicketTypeIDs:   make([]uuid.UUID, n),
+			TicketTypeNames: make([]string, n),
+			Skus:            make([]string, n),
+			Quantities:      make([]int32, n),
+			UnitPrices:      make([]int64, n),
+			Subtotals:       make([]int64, n),
+			CreatedBy:       &userID,
+		}
+		for i, id := range uniqueTicketTypeIDs {
 			qty := mergedQuantities[id]
 			tt := ticketMap[id]
-			itemID := uuid.New()
-			subtotal := int64(qty) * tt.Price
+			batchParams.IDs[i] = uuid.New()
+			batchParams.TicketTypeIDs[i] = id
+			batchParams.TicketTypeNames[i] = tt.Name
+			batchParams.Skus[i] = tt.Sku
+			batchParams.Quantities[i] = qty
+			batchParams.UnitPrices[i] = tt.Price
+			batchParams.Subtotals[i] = int64(qty) * tt.Price
+		}
 
-			createdItem, err := q.CreateOrderItem(ctx, db.CreateOrderItemParams{
-				ID:             itemID,
-				OrderID:        orderID,
-				TicketTypeID:   id,
-				TicketTypeName: tt.Name,
-				Sku:            tt.Sku,
-				Quantity:       qty,
-				UnitPrice:      tt.Price,
-				Subtotal:       subtotal,
-				CreatedBy:      &userID,
-			})
-			if err != nil {
-				return fmt.Errorf("create order item: %w", err)
-			}
+		createdItems, err := q.CreateOrderItemsBatch(ctx, batchParams)
+		if err != nil {
+			return fmt.Errorf("create order items batch: %w", err)
+		}
 
-			itemResponses = append(itemResponses, dto.OrderItemResponse{
+		itemResponses := make([]dto.OrderItemResponse, len(createdItems))
+		for i, createdItem := range createdItems {
+			itemResponses[i] = dto.OrderItemResponse{
 				ID:             createdItem.ID,
 				OrderID:        createdItem.OrderID,
 				TicketTypeID:   createdItem.TicketTypeID,
@@ -315,7 +400,7 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 				UnitPrice:      createdItem.UnitPrice,
 				Subtotal:       createdItem.Subtotal,
 				CreatedAt:      createdItem.CreatedAt,
-			})
+			}
 		}
 
 		// 3. Prepare payload for outbox
@@ -357,7 +442,12 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 	if err != nil {
 		logging.L().Error(ctx, "ORDER_CREATE_ERROR", err, "Order DB transaction failed", commonlogger.Fields{"order_id": orderID.String(), "order_code": orderCode})
 		s.compensateDeductedStock(ctx, restoreItems)
-		s.releaseIdempotencyKey(ctx, userID, idempotencyKey, orderID)
+		if idempotencyKeyPtr != nil && isUniqueViolation(err) {
+			if existing, replayErr := s.replayOrderByIdempotencyKey(ctx, idempotencyKeyPtr); replayErr == nil && existing != nil {
+				logging.L().Info(ctx, "Replaying existing order after unique idempotency_key conflict", commonlogger.Fields{"order_id": existing.ID.String()})
+				return existing, nil
+			}
+		}
 		return nil, err
 	}
 
@@ -370,45 +460,59 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req dt
 	return finalResp, nil
 }
 
-func (s *orderService) acquireOrReplayIdempotency(ctx context.Context, userID uuid.UUID, key string, orderID uuid.UUID) (*dto.OrderResponse, bool, error) {
-	row, err := s.repo.Queries().AcquireOrderIdempotencyKey(ctx, db.AcquireOrderIdempotencyKeyParams{
-		UserID:    userID,
-		Key:       key,
-		OrderID:   orderID,
-		ExpiresAt: time.Now().Add(s.idempotencyTTL()),
-	})
-	if err != nil {
-		return nil, false, fmt.Errorf("acquire idempotency key: %w", err)
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return true
 	}
-	if row.Acquired {
-		return nil, true, nil
-	}
-
-	existingOrder, err := s.GetOrderByID(ctx, row.OrderID)
-	if err != nil {
-		if errors.Is(err, dto.ErrOrderNotFound) {
-			return nil, false, dto.ErrOrderInProgress
-		}
-		return nil, false, err
-	}
-	return existingOrder, false, nil
+	msg := err.Error()
+	return strings.Contains(msg, "23505") || strings.Contains(msg, "duplicate key") || strings.Contains(msg, "uq_orders_idempotency_key")
 }
 
-func (s *orderService) releaseIdempotencyKey(ctx context.Context, userID uuid.UUID, key string, orderID uuid.UUID) {
+func (s *orderService) replayOrderByIdempotencyKey(ctx context.Context, key *string) (*dto.OrderResponse, error) {
 	queries := s.repo.Queries()
-	if queries == nil {
-		return
+	if queries == nil || key == nil {
+		return nil, dto.ErrOrderNotFound
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.compensateTTL())
-	defer cancel()
-
-	if err := queries.DeleteOrderIdempotencyKey(cleanupCtx, db.DeleteOrderIdempotencyKeyParams{
-		UserID:  userID,
-		Key:     key,
-		OrderID: orderID,
-	}); err != nil {
-		logging.L().Warn(ctx, "Failed to release idempotency key", commonlogger.Fields{"order_id": orderID.String(), "error": err.Error()})
+	order, err := queries.GetOrderByIdempotencyKey(ctx, key)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, dto.ErrOrderNotFound
+		}
+		return nil, err
 	}
+	items, err := queries.GetOrderItemsByOrderID(ctx, order.ID)
+	if err != nil {
+		return nil, fmt.Errorf("get order items: %w", err)
+	}
+	itemResponses := make([]dto.OrderItemResponse, len(items))
+	for i, item := range items {
+		itemResponses[i] = dto.OrderItemResponse{
+			ID:             item.ID,
+			OrderID:        item.OrderID,
+			TicketTypeID:   item.TicketTypeID,
+			TicketTypeName: item.TicketTypeName,
+			Sku:            item.Sku,
+			Quantity:       item.Quantity,
+			UnitPrice:      item.UnitPrice,
+			Subtotal:       item.Subtotal,
+			CreatedAt:      item.CreatedAt,
+		}
+	}
+	return &dto.OrderResponse{
+		ID:          order.ID,
+		UserID:      order.UserID,
+		OrderCode:   order.OrderCode,
+		TotalAmount: order.TotalAmount,
+		Currency:    order.Currency,
+		Status:      order.Status,
+		Message:     order.Message,
+		ExpiresAt:   order.ExpiresAt,
+		PaidAt:      order.PaidAt,
+		Items:       itemResponses,
+		CreatedAt:   order.CreatedAt,
+		UpdatedAt:   order.UpdatedAt,
+	}, nil
 }
 
 // compensateDeductedStock restores stock in InventoryService when the order DB transaction fails.

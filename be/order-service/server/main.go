@@ -103,9 +103,13 @@ func main() {
 	var inventoryClient pbInventory.InventoryServiceClient
 	if config.App.GRPCClient.InventoryHost != "" && config.App.GRPCClient.InventoryPort != 0 {
 		inventoryAddr := fmt.Sprintf("%s:%d", config.App.GRPCClient.InventoryHost, config.App.GRPCClient.InventoryPort)
+		invPoolSize := config.App.GRPCClient.InventoryPoolSize
+		if invPoolSize <= 0 {
+			invPoolSize = 16
+		}
 		pool, err := grpcClient.NewClientPool(
 			inventoryAddr,
-			4,
+			invPoolSize,
 			grpcClient.WithTimeout(5*time.Second),
 			grpcClient.WithInsecure(),
 		)
@@ -121,9 +125,13 @@ func main() {
 	var eventClient pbEvent.EventServiceClient
 	if config.App.GRPCClient.EventHost != "" && config.App.GRPCClient.EventPort != 0 {
 		eventAddr := fmt.Sprintf("%s:%d", config.App.GRPCClient.EventHost, config.App.GRPCClient.EventPort)
+		evPoolSize := config.App.GRPCClient.EventPoolSize
+		if evPoolSize <= 0 {
+			evPoolSize = 16
+		}
 		eventPool, err := grpcClient.NewClientPool(
 			eventAddr,
-			4,
+			evPoolSize,
 			grpcClient.WithTimeout(5*time.Second),
 			grpcClient.WithInsecure(),
 		)
