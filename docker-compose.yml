@@ -103,7 +103,7 @@ services:
   # ============================================================================
   gateway:
     <<: *service-defaults
-    image: tranvinhhien1912/ticket-date-gateway:latest
+    image: tranvinhhien1912/ticket-date-gateway:${IMAGE_TAG:-latest}
     build:
       context: ./be
       dockerfile: gateway/Dockerfile
@@ -133,7 +133,7 @@ services:
 
   user-service:
     <<: *service-defaults
-    image: tranvinhhien1912/ticket-date-user-service:latest
+    image: tranvinhhien1912/ticket-date-user-service:${IMAGE_TAG:-latest}
     build:
       context: ./be
       dockerfile: user-service/Dockerfile
@@ -154,7 +154,7 @@ services:
 
   event-service:
     <<: *service-defaults
-    image: tranvinhhien1912/ticket-date-event-service:latest
+    image: tranvinhhien1912/ticket-date-event-service:${IMAGE_TAG:-latest}
     build:
       context: ./be
       dockerfile: event-service/Dockerfile
@@ -176,7 +176,7 @@ services:
 
   inventory-service:
     <<: *service-defaults
-    image: tranvinhhien1912/ticket-date-inventory-service:latest
+    image: tranvinhhien1912/ticket-date-inventory-service:${IMAGE_TAG:-latest}
     build:
       context: ./be
       dockerfile: inventory-service/Dockerfile
@@ -198,7 +198,7 @@ services:
 
   order-service:
     <<: *service-defaults
-    image: tranvinhhien1912/ticket-date-order-service:latest
+    image: tranvinhhien1912/ticket-date-order-service:${IMAGE_TAG:-latest}
     build:
       context: ./be
       dockerfile: order-service/Dockerfile
@@ -226,7 +226,7 @@ services:
 
   payment-service:
     <<: *service-defaults
-    image: tranvinhhien1912/ticket-date-payment-service:latest
+    image: tranvinhhien1912/ticket-date-payment-service:${IMAGE_TAG:-latest}
     build:
       context: ./be
       dockerfile: payment-service/Dockerfile

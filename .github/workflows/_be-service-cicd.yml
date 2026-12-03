@@ -88,17 +88,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve image version
+      - name: Resolve image tags
         id: version
         shell: bash
         run: |
           set -euo pipefail
+          image="docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_name }}"
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             version="${GITHUB_REF_NAME#v}"
+            tags="${image}:${version}"$'\n'"${image}:${GITHUB_SHA}"$'\n'"${image}:latest"
           else
             version="${GITHUB_REF_NAME}-${GITHUB_SHA}"
+            tags="${image}:${version}"$'\n'"${image}:${GITHUB_SHA}"$'\n'"${image}:${GITHUB_REF_NAME}"
+            if [[ "${GITHUB_REF_NAME}" == "main" ]]; then
+              tags="${tags}"$'\n'"${image}:latest"
+            fi
           fi
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "version=${version}"
+            echo "tags<<EOF"
+            echo "${tags}"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -116,8 +127,6 @@ jobs:
           context: ./be
           file: ./be/${{ inputs.service }}/Dockerfile
           push: true
-          tags: |
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_name }}:${{ steps.version.outputs.version }}
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_name }}:${{ github.sha }}
+          tags: ${{ steps.version.outputs.tags }}
           cache-from: type=gha,scope=be-${{ inputs.service }}
           cache-to: type=gha,mode=max,scope=be-${{ inputs.service }}
