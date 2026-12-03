@@ -28,10 +28,13 @@ gateway/
 3. **Authentication & Authorization**:
    - `AuthMiddleware`: Validates JWT Bearer Token, extracts `user_id` and `user_roles`.
    - `PermissionMiddleware`: Evaluates request path and HTTP method against `permissions.json`.
-4. **Proxy Forwarding (`proxy.go`)**:
+4. **Rate Limiting (`middlewares/rate_limit.go`)**:
+   - Optional per-route sliding window counter configured via `rate_limit` (max requests) and `rate_window` (e.g. `"1m"`, `"30s"`).
+   - Keys by `user:<user_id>` on authenticated routes and `ip:<client_ip>` on public routes, returning `429 Too Many Requests` with `X-RateLimit-*` and `Retry-After` headers when exceeded.
+5. **Proxy Forwarding (`proxy.go`)**:
    - Injects downstream headers: `X-User-ID`, `X-User-Roles`, `X-Request-ID`.
    - Forwards request to downstream services (User, Catalog, Library, Audio, etc.).
-5. **Response Handler**:
+6. **Response Handler**:
    - Relays response from downstream service back to client.
 
 ---

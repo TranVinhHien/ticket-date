@@ -44,11 +44,15 @@ gateway:
     - prefix: "/api/v1/auth"
       target: "http://localhost:8080"
       auth_required: false
+      rate_limit: 20
+      rate_window: "1m"
 
     # User Profile & Management (Protected) -> Forwarded to user
     - prefix: "/api/v1/users"
       target: "http://localhost:8080"
       auth_required: true
+      rate_limit: 60
+      rate_window: "1m"
 
     # Uploads (Protected) -> Forwarded to user
     - prefix: "/api/v1/upload"

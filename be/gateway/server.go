@@ -122,27 +122,52 @@ func (s *Server) setupRoutes() {
 			continue
 		}
 
+		var rateLimitMiddleware gin.HandlerFunc
+		var rateWindow time.Duration
+		if route.RateLimit > 0 {
+			rateWindow, err = middlewares.ParseRateWindow(route.RateWindow)
+			if err != nil {
+				if s.logger != nil {
+					s.logger.Warn().
+						Err(err).
+						Str("prefix", prefix).
+						Msg("[Gateway] Invalid rate_window, falling back to 1m")
+				}
+				rateWindow = middlewares.DefaultRateWindow
+			}
+			rateLimitMiddleware = middlewares.NewRateLimiter(route.RateLimit, rateWindow, s.logger).Middleware()
+		}
+
 		if s.logger != nil {
 			authStatus := "public"
 			if route.AuthRequired {
 				authStatus = "protected (token & role permissions)"
 			}
-			s.logger.Info().
+			logEvent := s.logger.Info().
 				Str("prefix", prefix+"/*").
 				Str("target", target).
-				Str("auth", authStatus).
-				Msg("[Gateway] Route configured")
+				Str("auth", authStatus)
+			if route.RateLimit > 0 {
+				logEvent = logEvent.
+					Int("rate_limit", route.RateLimit).
+					Dur("rate_window", rateWindow)
+			}
+			logEvent.Msg("[Gateway] Route configured")
 		}
 
 		proxyFunc := handler.Handle()
 
+		var handlers []gin.HandlerFunc
 		if route.AuthRequired {
-			s.engine.Any(prefix, authMiddleware, proxyFunc)
-			s.engine.Any(prefix+"/*any", authMiddleware, proxyFunc)
-		} else {
-			s.engine.Any(prefix, proxyFunc)
-			s.engine.Any(prefix+"/*any", proxyFunc)
+			handlers = append(handlers, authMiddleware)
 		}
+		if rateLimitMiddleware != nil {
+			handlers = append(handlers, rateLimitMiddleware)
+		}
+		handlers = append(handlers, proxyFunc)
+
+		s.engine.Any(prefix, handlers...)
+		s.engine.Any(prefix+"/*any", handlers...)
 	}
 
 	// 404 handler for unmatched routes

@@ -51,6 +51,8 @@ type GatewayRouteConfig struct {
 	Prefix       string `mapstructure:"prefix"`
 	Target       string `mapstructure:"target"`
 	AuthRequired bool   `mapstructure:"auth_required"`
+	RateLimit    int    `mapstructure:"rate_limit"`
+	RateWindow   string `mapstructure:"rate_window"`
 }
 
 // TokenConfig holds JWT authentication configuration.

@@ -338,3 +338,48 @@ func TestUserRolePermissionsMatrix(t *testing.T) {
 		}
 	}
 }
+
+func TestRateLimitOnGatewayRoute(t *testing.T) {
+	cfg := &config.Config{
+		HttpServer: config.HttpServerConfig{Mode: "test"},
+		Gateway: config.GatewayConfig{
+			Routes: []config.GatewayRouteConfig{
+				{
+					Prefix:       "/api/v1/auth",
+					Target:       "http://127.0.0.1:19999",
+					AuthRequired: false,
+					RateLimit:    2,
+					RateWindow:   "1m",
+				},
+			},
+		},
+	}
+
+	logger := zerolog.Nop()
+	server := NewServer(cfg, &logger, nil)
+
+	// First 2 requests pass rate limiter (reach proxy; upstream unreachable -> 502, not 429)
+	for i := 0; i < 2; i++ {
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		req.RemoteAddr = "192.168.1.50:5555"
+		resp := newCloseNotifyingRecorder()
+		server.Engine().ServeHTTP(resp, req)
+
+		if resp.Code == http.StatusTooManyRequests {
+			t.Fatalf("request %d should not be rate-limited", i+1)
+		}
+		if resp.Header().Get("X-RateLimit-Limit") != "2" {
+			t.Fatalf("expected X-RateLimit-Limit=2, got %q", resp.Header().Get("X-RateLimit-Limit"))
+		}
+	}
+
+	// 3rd request must be blocked by rate limiter with 429 before reaching proxy
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	req.RemoteAddr = "192.168.1.50:5555"
+	resp := httptest.NewRecorder()
+	server.Engine().ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 Too Many Requests on 3rd request, got %d: %s", resp.Code, resp.Body.String())
+	}
+}
