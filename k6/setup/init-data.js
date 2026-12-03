@@ -31,7 +31,7 @@ const https = require("https");
 const http = require("http");
 
 // ─── Config ──────────────────────────────────────────────────────────────────
-const BASE_URL = process.env.BASE_URL || "http://localhost:8000";
+const BASE_URL = process.env.BASE_URL || "http://172.26.127.95:8000";
 const EVENT_URL = process.env.EVENT_URL || BASE_URL;
 const INVENTORY_URL = process.env.INVENTORY_URL || BASE_URL;
 const ORDER_URL = process.env.ORDER_URL || BASE_URL;

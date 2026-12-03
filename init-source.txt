@@ -8,8 +8,9 @@ docker run -d \
   -e POSTGRES_DB=ticket \
   -e PGDATA=/var/lib/postgresql/data/pgdata \
   -v "$(pwd)/be/data/postgres:/var/lib/postgresql/data" \
-  postgres:16-alpine
-
+  postgres:16-alpine \ 
+  -c max_connections=200 -c shared_buffers=512MB
+  
 docker run -d \
   --name ticket_redis \
   --restart unless-stopped \

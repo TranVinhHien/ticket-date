@@ -84,9 +84,9 @@ const ORDER_STATUS_META: Record<string, { label: string; message: string; tone: 
             </p>
           </div>
           @if (order().status === 'PENDING') {
-            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A] tabular-nums">
               <span class="w-2 h-2 rounded-full bg-[#D97706] animate-ping"></span>
-              Đang cập nhật...
+              Tự động tải lại sau {{ pendingReloadCountdown() }}s
             </span>
           }
         </div>
@@ -289,10 +289,12 @@ export class OrderPaymentPanelComponent implements OnInit {
   readonly paymentSuccessBanner = signal<string | null>(null);
   readonly sseConnected = signal<boolean>(false);
   readonly copied = signal<boolean>(false);
+  readonly pendingReloadCountdown = signal<number>(5);
 
   private lastLoggedOrderStatus = '';
   private existingTxCheckedForOrderId = '';
   private orderPollSub: Subscription | null = null;
+  private pendingCountdownTimer: ReturnType<typeof setInterval> | null = null;
   private txPollSub: Subscription | null = null;
   private sseSub: Subscription | null = null;
 
@@ -436,11 +438,18 @@ export class OrderPaymentPanelComponent implements OnInit {
 
   private startOrderPolling(orderId: string): void {
     if (this.orderPollSub) return;
-    this.orderPollSub = interval(2500)
+    this.pendingReloadCountdown.set(5);
+    this.pendingCountdownTimer = setInterval(() => {
+      const next = this.pendingReloadCountdown() - 1;
+      this.pendingReloadCountdown.set(next <= 0 ? 5 : next);
+    }, 1000);
+
+    this.orderPollSub = interval(5000)
       .pipe(
-        switchMap(() =>
-          this.orderApi.getOrderById(orderId).pipe(catchError(() => EMPTY))
-        )
+        switchMap(() => {
+          this.pendingReloadCountdown.set(5);
+          return this.orderApi.getOrderById(orderId).pipe(catchError(() => EMPTY));
+        })
       )
       .subscribe((res) => {
         if (res.data) {
@@ -453,6 +462,10 @@ export class OrderPaymentPanelComponent implements OnInit {
   }
 
   private stopOrderPolling(): void {
+    if (this.pendingCountdownTimer) {
+      clearInterval(this.pendingCountdownTimer);
+      this.pendingCountdownTimer = null;
+    }
     if (this.orderPollSub) {
       this.orderPollSub.unsubscribe();
       this.orderPollSub = null;

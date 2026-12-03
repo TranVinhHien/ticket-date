@@ -88,4 +88,4 @@ gateway:
 
     - prefix: "/api/v1/webhooks"
       target: "http://payment-service:8084"
-      auth_required: true
+      auth_required: false

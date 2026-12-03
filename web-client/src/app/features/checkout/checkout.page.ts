@@ -1,6 +1,6 @@
-import { Component, inject, signal, OnInit } from '@angular/core';
+import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { CheckoutStateService } from '../../core/services/checkout-state.service';
 import { OrderApiService } from '../../services/order-api.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -53,8 +53,11 @@ import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/c
           <p class="text-sm text-[#5A6275] mb-2">
             Mã đơn hàng: <span class="font-bold text-[#121622] tabular-nums">{{ createdOrder()!.order_code }}</span>
           </p>
-          <p class="text-sm text-[#5A6275] mb-6 leading-relaxed">
+          <p class="text-sm text-[#5A6275] mb-4 leading-relaxed">
             Hệ thống đã tiếp nhận yêu cầu và đang giữ chỗ vé cho bạn. Hãy chuyển sang trang đơn hàng để theo dõi trạng thái và thanh toán.
+          </p>
+          <p class="text-xs font-semibold text-[#1B4BFF] mb-6 tabular-nums">
+            Tự động chuyển sang chi tiết đơn hàng sau {{ redirectCountdown() }} giây...
           </p>
           <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
             <a
@@ -224,11 +227,22 @@ export class CheckoutPageComponent implements OnInit {
   readonly checkoutState = inject(CheckoutStateService);
   readonly authService = inject(AuthService);
   private readonly orderApi = inject(OrderApiService);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly submitting = signal<boolean>(false);
   readonly errorMessage = signal<string>('');
   readonly showConfirmDialog = signal<boolean>(false);
   readonly createdOrder = signal<OrderResponse | null>(null);
+  readonly redirectCountdown = signal<number>(5);
+
+  private redirectTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.clearRedirectTimer();
+    });
+  }
 
   ngOnInit(): void {
     if (!this.checkoutState.event() || this.checkoutState.items().length === 0) {
@@ -268,6 +282,7 @@ export class CheckoutPageComponent implements OnInit {
         if (res.data) {
           this.checkoutState.clear();
           this.createdOrder.set(res.data);
+          this.startRedirectCountdown(res.data.id);
         }
       },
       error: (err) => {
@@ -276,6 +291,27 @@ export class CheckoutPageComponent implements OnInit {
         this.errorMessage.set(err.message || 'Không thể tạo đơn hàng. Vui lòng thử lại sau.');
       }
     });
+  }
+
+  private startRedirectCountdown(orderId: string): void {
+    this.clearRedirectTimer();
+    this.redirectCountdown.set(5);
+    this.redirectTimer = setInterval(() => {
+      const next = this.redirectCountdown() - 1;
+      if (next <= 0) {
+        this.clearRedirectTimer();
+        this.router.navigate(['/my-tickets', orderId]);
+        return;
+      }
+      this.redirectCountdown.set(next);
+    }, 1000);
+  }
+
+  private clearRedirectTimer(): void {
+    if (this.redirectTimer) {
+      clearInterval(this.redirectTimer);
+      this.redirectTimer = null;
+    }
   }
 
   formatDateTime(iso?: string): string {
