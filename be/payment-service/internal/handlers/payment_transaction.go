@@ -1,9 +1,12 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/TranVinhHien/ticket-date/be/common/pagination"
 	"github.com/TranVinhHien/ticket-date/be/payment-service/internal/handlers/dto"
@@ -14,11 +17,16 @@ import (
 )
 
 type PaymentTransactionHandler struct {
-	service services.PaymentTransactionService
+	service     services.PaymentTransactionService
+	eventBroker services.PaymentEventBroker
 }
 
 func NewPaymentTransactionHandler(service services.PaymentTransactionService) *PaymentTransactionHandler {
 	return &PaymentTransactionHandler{service: service}
+}
+
+func (h *PaymentTransactionHandler) SetEventBroker(broker services.PaymentEventBroker) {
+	h.eventBroker = broker
 }
 
 // CreatePaymentTransaction creates a new payment transaction with status NOT_STARTED.
@@ -199,4 +207,116 @@ func (h *PaymentTransactionHandler) GetByOrderID(c *gin.Context) {
 	}
 
 	respond(c, http.StatusOK, "payment transaction retrieved successfully", result)
+}
+
+// StreamOrderEvents streams realtime payment status updates for an order via Server-Sent Events (SSE).
+func (h *PaymentTransactionHandler) StreamOrderEvents(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	if userID == nil || *userID == uuid.Nil {
+		respondError(c, http.StatusUnauthorized, errors.New("unauthorized: missing or invalid user id"))
+		return
+	}
+
+	orderID, err := uuid.Parse(c.Param("orderId"))
+	if err != nil {
+		respondError(c, http.StatusBadRequest, errors.New("invalid order id"))
+		return
+	}
+
+	currentTx, err := h.service.GetByOrderID(c.Request.Context(), *userID, orderID)
+	if err != nil {
+		switch {
+		case errors.Is(err, dto.ErrPaymentNotFound):
+			respondError(c, http.StatusNotFound, err)
+		case errors.Is(err, dto.ErrPaymentForbidden):
+			respondError(c, http.StatusForbidden, err)
+		default:
+			respondError(c, http.StatusInternalServerError, err)
+		}
+		return
+	}
+
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	c.Status(http.StatusOK)
+
+	writeSSE := func(eventName string, payload any) bool {
+		data, marshalErr := json.Marshal(payload)
+		if marshalErr != nil {
+			return false
+		}
+		if _, writeErr := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", eventName, data); writeErr != nil {
+			return false
+		}
+		c.Writer.Flush()
+		return true
+	}
+
+	// If payment is already in a terminal state, emit immediately and close.
+	if currentTx.Status == dto.PaymentStatusSuccess || currentTx.Status == dto.PaymentStatusFailed {
+		evtName := "payment.succeeded"
+		if currentTx.Status == dto.PaymentStatusFailed {
+			evtName = "payment.failed"
+		}
+		var paymentCode, refCode string
+		if currentTx.PaymentCode != nil {
+			paymentCode = *currentTx.PaymentCode
+		}
+		if currentTx.ReferenceCode != nil {
+			refCode = *currentTx.ReferenceCode
+		}
+		_ = writeSSE(evtName, services.PaymentStatusEvent{
+			Event:                evtName,
+			PaymentTransactionID: currentTx.ID,
+			OrderID:              currentTx.OrderID,
+			UserID:               currentTx.UserID,
+			Status:               currentTx.Status,
+			PaymentCode:          paymentCode,
+			ReferenceCode:        refCode,
+			PaidAmount:           currentTx.PaidAmount,
+			PaidAt:               currentTx.PaidAt,
+		})
+		return
+	}
+
+	if h.eventBroker == nil {
+		_ = writeSSE("connected", gin.H{"order_id": orderID.String(), "realtime": false})
+		return
+	}
+
+	eventsCh, cleanup, subErr := h.eventBroker.Subscribe(c.Request.Context(), orderID)
+	if subErr != nil {
+		_ = writeSSE("error", gin.H{"message": "failed to subscribe to payment events"})
+		return
+	}
+	defer cleanup()
+
+	_ = writeSSE("connected", gin.H{"order_id": orderID.String(), "realtime": true})
+
+	heartbeat := time.NewTicker(20 * time.Second)
+	defer heartbeat.Stop()
+
+	for {
+		select {
+		case <-c.Request.Context().Done():
+			return
+		case evt, ok := <-eventsCh:
+			if !ok {
+				return
+			}
+			if !writeSSE(evt.Event, evt) {
+				return
+			}
+			if evt.Status == dto.PaymentStatusSuccess || evt.Status == dto.PaymentStatusFailed {
+				return
+			}
+		case <-heartbeat.C:
+			if _, writeErr := fmt.Fprint(c.Writer, ": keepalive\n\n"); writeErr != nil {
+				return
+			}
+			c.Writer.Flush()
+		}
+	}
 }

@@ -23,12 +23,18 @@ import (
 type WebhookService interface {
 	ProcessWebhook(ctx context.Context, providerCode string, headers http.Header, rawBody []byte) (int, any, error)
 	ConfirmInboundTransfer(ctx context.Context, provider db.PaymentProvider, paymentCode string, providerTxID string, refCode string, amount int64, paidAt time.Time) (accepted bool, txID *uuid.UUID, reason string, err error)
+	SetEventBroker(broker PaymentEventBroker)
 }
 
 type webhookService struct {
 	repo          repository.PaymentRepository
 	registry      *providers.Registry
 	kafkaProducer commonKafka.Producer
+	eventBroker   PaymentEventBroker
+}
+
+func (s *webhookService) SetEventBroker(broker PaymentEventBroker) {
+	s.eventBroker = broker
 }
 
 func NewWebhookService(
@@ -269,6 +275,26 @@ func (s *webhookService) ConfirmInboundTransfer(
 					"provider":     provider.Code,
 				})
 			}
+		}
+	}
+
+	// Publish realtime payment event via Redis Pub/Sub for SSE clients
+	if s.eventBroker != nil {
+		if pubErr := s.eventBroker.Publish(ctx, PaymentStatusEvent{
+			Event:                "payment.succeeded",
+			PaymentTransactionID: updated.ID,
+			OrderID:              updated.OrderID,
+			UserID:               updated.UserID,
+			Status:               dto.PaymentStatusSuccess,
+			PaymentCode:          code,
+			ReferenceCode:        refCode,
+			PaidAmount:           amount,
+			PaidAt:               &paidAt,
+		}); pubErr != nil {
+			logging.L().Warn(ctx, "Failed to publish realtime payment event", commonlogger.Fields{
+				"order_id": updated.OrderID.String(),
+				"error":    pubErr.Error(),
+			})
 		}
 	}
 

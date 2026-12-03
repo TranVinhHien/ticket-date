@@ -2,12 +2,11 @@ import { Component, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { OrderApiService } from '../../services/order-api.service';
-import { PaymentApiService } from '../../services/payment-api.service';
 import { OrderResponse } from '../../core/models/order.model';
-import { PaymentProviderResponse } from '../../core/models/payment.model';
 import { CountdownTimerComponent } from '../../shared/components/countdown-timer/countdown-timer.component';
 import { LoadingSkeletonComponent } from '../../shared/components/loading-skeleton/loading-skeleton.component';
 import { ErrorStateComponent } from '../../shared/components/error-state/error-state.component';
+import { OrderPaymentPanelComponent } from '../../shared/components/order-payment-panel/order-payment-panel.component';
 
 @Component({
   selector: 'app-booking-result-page',
@@ -17,7 +16,8 @@ import { ErrorStateComponent } from '../../shared/components/error-state/error-s
     RouterLink,
     CountdownTimerComponent,
     LoadingSkeletonComponent,
-    ErrorStateComponent
+    ErrorStateComponent,
+    OrderPaymentPanelComponent
   ],
   template: `
     <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
@@ -36,10 +36,24 @@ import { ErrorStateComponent } from '../../shared/components/error-state/error-s
 
           <!-- Main Status Header -->
           <h1 class="font-display text-2xl sm:text-3xl font-bold text-[#121622] tracking-tight mb-2">
-            Đặt vé thành công!
+            @if (order()?.status === 'PAID' || order()?.status === 'CONFIRMED') {
+              Thanh toán & đặt vé thành công!
+            } @else if (order()?.status === 'RESERVED') {
+              Đã giữ chỗ vé — Sẵn sàng thanh toán
+            } @else if (order()?.status === 'CANCELLED' || order()?.status === 'EXPIRED' || order()?.status === 'FAILED') {
+              Đơn hàng không thể hoàn tất
+            } @else {
+              Đơn hàng đang được xử lý
+            }
           </h1>
           <p class="text-sm text-[#5A6275] max-w-md mx-auto mb-6">
-            Đơn hàng của bạn đã được ghi nhận vào hệ thống. Vé đã được giữ chỗ tạm thời.
+            @if (order()?.status === 'PAID' || order()?.status === 'CONFIRMED') {
+              Giao dịch đã hoàn tất. Vé điện tử của bạn đã được xác nhận.
+            } @else if (order()?.status === 'RESERVED') {
+              Vui lòng chọn phương thức thanh toán bên dưới trước khi hết thời gian giữ chỗ.
+            } @else {
+              Theo dõi nhật ký trạng thái đơn hàng bên dưới để cập nhật tiến trình xử lý.
+            }
           </p>
 
           <!-- Order Code & Status Badges -->
@@ -50,8 +64,8 @@ import { ErrorStateComponent } from '../../shared/components/error-state/error-s
             </div>
 
             <!-- Status Badge -->
-            <span class="px-3 py-1 rounded-lg text-xs font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
-              Chờ thanh toán (Payment chưa tích hợp)
+            <span class="px-3 py-1 rounded-lg text-xs font-semibold bg-[#EEF2FF] text-[#1B4BFF] border border-[#C7D7FE]">
+              {{ order()?.status }}
             </span>
           </div>
 
@@ -83,24 +97,13 @@ import { ErrorStateComponent } from '../../shared/components/error-state/error-s
             </div>
           </div>
 
-          @if (paymentMessage()) {
-            <p class="text-xs font-semibold text-[#0D9488] mb-4">{{ paymentMessage() }}</p>
-          }
-          @if (paymentError()) {
-            <p class="text-xs font-semibold text-[#DC2626] mb-4">{{ paymentError() }}</p>
-          }
+          <!-- Order Status Log & Payment Flow -->
+          <div class="mb-7">
+            <app-order-payment-panel [order]="order()!" (orderUpdated)="order.set($event)" />
+          </div>
 
           <!-- Action Buttons -->
           <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
-            @if (order()?.status === 'RESERVED') {
-              <button
-                type="button"
-                (click)="payOrder()"
-                [disabled]="paying() || providers().length === 0"
-                class="w-full sm:w-auto px-6 py-3 rounded-xl text-sm font-semibold bg-[#0D9488] text-white hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
-                {{ paying() ? 'Đang xử lý...' : 'Thanh toán' }}
-              </button>
-            }
             <a
               [routerLink]="['/my-tickets', order()?.id]"
               class="w-full sm:w-auto px-6 py-3 rounded-xl text-sm font-semibold bg-[#1B4BFF] text-white hover:bg-[#143AD6] transition-colors">
@@ -120,59 +123,16 @@ import { ErrorStateComponent } from '../../shared/components/error-state/error-s
 export class BookingResultPageComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly orderApi = inject(OrderApiService);
-  private readonly paymentApi = inject(PaymentApiService);
 
   readonly order = signal<OrderResponse | null>(null);
-  readonly providers = signal<PaymentProviderResponse[]>([]);
   readonly loading = signal<boolean>(true);
   readonly error = signal<string | null>(null);
-  readonly paying = signal<boolean>(false);
-  readonly paymentMessage = signal<string | null>(null);
-  readonly paymentError = signal<string | null>(null);
 
   ngOnInit(): void {
-    this.loadProviders();
     this.route.paramMap.subscribe(params => {
       const orderId = params.get('orderId');
       if (orderId) {
         this.loadOrder(orderId);
-      }
-    });
-  }
-
-  loadProviders(): void {
-    this.paymentApi.listActiveProviders().subscribe({
-      next: (res) => {
-        this.providers.set(res.data || []);
-      }
-    });
-  }
-
-  payOrder(): void {
-    const currentOrder = this.order();
-    const provider = this.providers()[0];
-    if (!currentOrder || currentOrder.status !== 'RESERVED' || !provider) {
-      return;
-    }
-
-    this.paying.set(true);
-    this.paymentMessage.set(null);
-    this.paymentError.set(null);
-
-    this.paymentApi.createPaymentTransaction({
-      order_id: currentOrder.id,
-      provider_id: provider.id,
-      amount: currentOrder.total_amount,
-      currency: currentOrder.currency || 'VND',
-      idempotency_key: `pay-${currentOrder.id}`
-    }).subscribe({
-      next: (res) => {
-        this.paying.set(false);
-        this.paymentMessage.set(`Đã khởi tạo giao dịch thanh toán (${res.data?.status || 'NOT_STARTED'}).`);
-      },
-      error: (err) => {
-        this.paying.set(false);
-        this.paymentError.set(err.message || 'Không thể khởi tạo giao dịch thanh toán.');
       }
     });
   }

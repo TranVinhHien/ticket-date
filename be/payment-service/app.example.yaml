@@ -1,5 +1,5 @@
 app:
-  name: "order"
+  name: "payment"
   version: "v1.0.0"
 
 http_server:
@@ -30,7 +30,7 @@ cockroach_db:
   port: 5432
   user: "postgres"
   password: "postgres"
-  db_name: "order"
+  db_name: "payment"
   ssl_mode: "disable"
   max_open_conns: 10
   max_idle_conns: 5
@@ -53,8 +53,8 @@ aws:
 
 kafka:
   brokers: ["localhost:9092"]
-  client_id: "order-service"
-  group_id: "order-service-group"
+  client_id: "payment-service"
+  group_id: "payment-service-group"
   max_retries: 3
   retry_backoff: "500ms"
   dlq_enabled: true

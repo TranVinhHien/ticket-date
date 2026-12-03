@@ -88,6 +88,7 @@ func SetupRouter(
 		{
 			payments.POST("", transactionHandler.CreatePaymentTransaction)
 			payments.GET("", transactionHandler.ListMyTransactions)
+			payments.GET("/order/:orderId/events", transactionHandler.StreamOrderEvents)
 			payments.GET("/order/:orderId", transactionHandler.GetByOrderID)
 			payments.GET("/:id", transactionHandler.GetByID)
 		}

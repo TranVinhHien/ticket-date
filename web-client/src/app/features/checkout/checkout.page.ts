@@ -1,9 +1,10 @@
 import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { CheckoutStateService } from '../../core/services/checkout-state.service';
 import { OrderApiService } from '../../services/order-api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { OrderResponse } from '../../core/models/order.model';
 import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 
 @Component({
@@ -37,7 +38,38 @@ import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/c
         <p class="text-sm text-[#5A6275] mt-1">Vui lòng kiểm tra kỹ danh sách vé và số lượng trước khi xác nhận tạo đơn hàng.</p>
       </div>
 
-      @if (!checkoutState.event() || checkoutState.items().length === 0) {
+      @if (createdOrder()) {
+        <div class="bg-white rounded-2xl p-8 sm:p-10 text-center border border-[#E1E5EE] max-w-lg mx-auto">
+          <div class="w-14 h-14 rounded-2xl bg-[#EEF2FF] border border-[#C7D7FE] text-[#1B4BFF] flex items-center justify-center mx-auto mb-5">
+            <svg class="w-7 h-7 animate-spin" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
+            </svg>
+          </div>
+          <span class="inline-flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A] mb-3">
+            {{ createdOrder()!.status }}
+          </span>
+          <h2 class="font-display text-xl sm:text-2xl font-bold text-[#121622] mb-2">Đơn hàng đang được xử lý</h2>
+          <p class="text-sm text-[#5A6275] mb-2">
+            Mã đơn hàng: <span class="font-bold text-[#121622] tabular-nums">{{ createdOrder()!.order_code }}</span>
+          </p>
+          <p class="text-sm text-[#5A6275] mb-6 leading-relaxed">
+            Hệ thống đã tiếp nhận yêu cầu và đang giữ chỗ vé cho bạn. Hãy chuyển sang trang đơn hàng để theo dõi trạng thái và thanh toán.
+          </p>
+          <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <a
+              [routerLink]="['/my-tickets', createdOrder()!.id]"
+              class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm font-semibold bg-[#1B4BFF] text-white hover:bg-[#143AD6] transition-colors">
+              Xem đơn hàng
+            </a>
+            <a
+              [routerLink]="['/booking-result', createdOrder()!.id]"
+              class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm font-semibold border border-[#E1E5EE] text-[#121622] hover:bg-[#F5F6F8] transition-colors">
+              Theo dõi & thanh toán
+            </a>
+          </div>
+        </div>
+      } @else if (!checkoutState.event() || checkoutState.items().length === 0) {
         <div class="bg-white rounded-2xl p-10 text-center border border-[#E1E5EE] max-w-md mx-auto">
           <div class="w-12 h-12 rounded-xl bg-[#FEF3C7] text-[#D97706] flex items-center justify-center mx-auto mb-4">
             <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -119,14 +151,14 @@ import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/c
               </div>
             </div>
 
-            <!-- MVP Notice Banner -->
-            <div class="p-4 sm:p-5 rounded-xl bg-[#FEF3C7]/60 border border-[#FDE68A] text-[#78350F] text-xs leading-relaxed flex items-start gap-3">
-              <svg class="w-5 h-5 text-[#D97706] shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <!-- Payment Notice Banner -->
+            <div class="p-4 sm:p-5 rounded-xl bg-[#F0F4FF] border border-[#C7D7FE] text-[#1E3A8A] text-xs leading-relaxed flex items-start gap-3">
+              <svg class="w-5 h-5 text-[#1B4BFF] shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
               <div>
-                <span class="font-bold block mb-0.5">Lưu ý về quy trình thanh toán (MVP)</span>
-                <span>Hệ thống hiện tại sẽ tạo đơn và giữ vé cho bạn trong vòng 15 phút với trạng thái <strong>Chờ thanh toán</strong>. Tính năng thanh toán online tự động sẽ được bổ sung ở phiên bản tiếp theo.</span>
+                <span class="font-bold block mb-0.5">Quy trình đặt vé & thanh toán</span>
+                <span>Sau khi xác nhận, hệ thống sẽ xử lý giữ vé cho bạn trong 15 phút. Khi đơn hàng chuyển sang trạng thái <strong>RESERVED</strong>, bạn có thể chọn phương thức thanh toán và quét mã để hoàn tất.</span>
               </div>
             </div>
           </div>
@@ -192,11 +224,11 @@ export class CheckoutPageComponent implements OnInit {
   readonly checkoutState = inject(CheckoutStateService);
   readonly authService = inject(AuthService);
   private readonly orderApi = inject(OrderApiService);
-  private readonly router = inject(Router);
 
   readonly submitting = signal<boolean>(false);
   readonly errorMessage = signal<string>('');
   readonly showConfirmDialog = signal<boolean>(false);
+  readonly createdOrder = signal<OrderResponse | null>(null);
 
   ngOnInit(): void {
     if (!this.checkoutState.event() || this.checkoutState.items().length === 0) {
@@ -234,9 +266,8 @@ export class CheckoutPageComponent implements OnInit {
         this.submitting.set(false);
         this.showConfirmDialog.set(false);
         if (res.data) {
-          const orderId = res.data.id;
           this.checkoutState.clear();
-          this.router.navigate(['/booking-result', orderId]);
+          this.createdOrder.set(res.data);
         }
       },
       error: (err) => {

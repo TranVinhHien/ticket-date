@@ -28,6 +28,7 @@ func NewReverseProxyHandler(targetURL string, logger *zerolog.Logger) (*ReverseP
 	}
 
 	proxy := httputil.NewSingleHostReverseProxy(parsedURL)
+	proxy.FlushInterval = -1
 	proxy.Transport = &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
@@ -94,6 +95,11 @@ func (h *ReverseProxyHandler) Handle() gin.HandlerFunc {
 				scheme = "https"
 			}
 			c.Request.Header.Set("X-Forwarded-Proto", scheme)
+		}
+
+		// Clear write deadline for SSE streams so long-lived event streams are not closed by server WriteTimeout.
+		if strings.Contains(c.GetHeader("Accept"), "text/event-stream") {
+			_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
 		}
 
 		h.proxy.ServeHTTP(c.Writer, c.Request)

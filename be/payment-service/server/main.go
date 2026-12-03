@@ -136,7 +136,9 @@ func main() {
 		providerRegistry,
 		config.App.SePay.PayCodePrefix,
 	)
+	eventBroker := services.NewRedisPaymentEventBroker(database.GetRedisClient())
 	webhookService := services.NewWebhookService(paymentRepo, providerRegistry, kafkaProducer)
+	webhookService.SetEventBroker(eventBroker)
 
 	// Initialize and start cron jobs
 	if config.App.Cron.Enabled {
@@ -158,6 +160,7 @@ func main() {
 	// Initialize handlers
 	providerHandler := handlers.NewPaymentProviderHandler(providerService)
 	transactionHandler := handlers.NewPaymentTransactionHandler(transactionService)
+	transactionHandler.SetEventBroker(eventBroker)
 	webhookHandler := handlers.NewWebhookHandler(webhookService)
 
 	// Setup Router
