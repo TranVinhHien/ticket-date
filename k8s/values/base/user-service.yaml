@@ -1,0 +1,19 @@
+fullnameOverride: "user-service"
+
+image:
+  repository: "tranvinhhien1912/ticket-date-user-service"
+
+service:
+  type: ClusterIP
+  port: 8080
+
+resources:
+  requests:
+    cpu: 30m
+    memory: 64Mi
+  limits:
+    memory: 192Mi
+
+env:
+  - name: GOMEMLIMIT
+    value: "160MiB"

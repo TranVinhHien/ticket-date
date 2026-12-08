@@ -1,0 +1,19 @@
+# KinD overrides for gateway (exposed via hostPort 80/443 in k8s/kind-config.yaml).
+# image.tag is auto-updated by .github/workflows/_be-service-cicd.yml on push to main.
+image:
+  tag: "main"
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+  hosts:
+    # Empty host matches http://localhost and http://<ubuntu-ip> directly.
+    # To use a local domain (e.g. api.ticket-date.local), replace "" and add /etc/hosts entry.
+    - host: ""
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []

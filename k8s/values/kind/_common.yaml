@@ -1,0 +1,14 @@
+# Overrides shared by all services on local Ubuntu KinD cluster.
+
+replicaCount: 1
+
+image:
+  # Works both for Docker Hub pull and `kind load docker-image` local builds.
+  pullPolicy: IfNotPresent
+  tag: "main"
+
+autoscaling:
+  enabled: false
+
+pdb:
+  enabled: false

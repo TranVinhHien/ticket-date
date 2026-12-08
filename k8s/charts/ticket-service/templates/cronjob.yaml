@@ -1,0 +1,99 @@
+{{- if and .Values.cronjob.enabled .Values.cronjob.jobs }}
+{{- $root := . -}}
+{{- $fullName := include "ticket-service.fullname" . -}}
+{{- range .Values.cronjob.jobs }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-%s" $fullName (.name | replace "_" "-") | trunc 52 | trimSuffix "-" }}
+  labels:
+    {{- include "ticket-service.labels" $root | nindent 4 }}
+spec:
+  schedule: {{ .schedule | quote }}
+  {{- if $root.Values.cronjob.timeZone }}
+  timeZone: {{ $root.Values.cronjob.timeZone | quote }}
+  {{- end }}
+  suspend: {{ $root.Values.cronjob.suspend }}
+  concurrencyPolicy: {{ $root.Values.cronjob.concurrencyPolicy }}
+  successfulJobsHistoryLimit: {{ $root.Values.cronjob.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $root.Values.cronjob.failedJobsHistoryLimit }}
+  {{- if $root.Values.cronjob.startingDeadlineSeconds }}
+  startingDeadlineSeconds: {{ $root.Values.cronjob.startingDeadlineSeconds }}
+  {{- end }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ $root.Values.cronjob.backoffLimit }}
+      template:
+        metadata:
+          labels:
+            {{- include "ticket-service.selectorLabels" $root | nindent 12 }}
+        spec:
+          restartPolicy: OnFailure
+          {{- with $root.Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          serviceAccountName: {{ include "ticket-service.serviceAccountName" $root }}
+          containers:
+            - name: {{ .name | replace "_" "-" }}
+              image: {{ include "ticket-service.image" $root | quote }}
+              imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+              {{- with $root.Values.cronjob.command }}
+              command:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              {{- with $root.Values.cronjob.args }}
+              args:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              {{- if or (and $root.Values.configSecret.enabled $root.Values.configSecret.envVarName) $root.Values.cronjob.extraEnv .extraEnv }}
+              env:
+                {{- if and $root.Values.configSecret.enabled $root.Values.configSecret.envVarName }}
+                - name: {{ $root.Values.configSecret.envVarName }}
+                  value: {{ printf "%s/%s" ($root.Values.configSecret.mountPath | trimSuffix "/") $root.Values.configSecret.fileName | quote }}
+                {{- end }}
+                {{- with $root.Values.cronjob.extraEnv }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+                {{- with .extraEnv }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              {{- end }}
+              {{- if and $root.Values.podEnvFromSecretRef.enabled $root.Values.podEnvFromSecretRef.secretName }}
+              envFrom:
+                - secretRef:
+                    name: {{ $root.Values.podEnvFromSecretRef.secretName }}
+              {{- end }}
+              {{- with $root.Values.cronjob.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              {{- if or $root.Values.configSecret.enabled $root.Values.volumeMounts }}
+              volumeMounts:
+                {{- if $root.Values.configSecret.enabled }}
+                - name: app-config
+                  mountPath: {{ $root.Values.configSecret.mountPath | quote }}
+                  readOnly: true
+                {{- end }}
+                {{- with $root.Values.volumeMounts }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              {{- end }}
+          {{- if or $root.Values.configSecret.enabled $root.Values.volumes }}
+          volumes:
+            {{- if $root.Values.configSecret.enabled }}
+            - name: app-config
+              secret:
+                secretName: {{ include "ticket-service.configSecretName" $root }}
+                optional: {{ $root.Values.configSecret.optional }}
+                items:
+                  - key: {{ $root.Values.configSecret.key }}
+                    path: {{ $root.Values.configSecret.fileName }}
+            {{- end }}
+            {{- with $root.Values.volumes }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+{{- end }}
+{{- end }}

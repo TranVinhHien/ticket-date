@@ -1,0 +1,23 @@
+Service {{ include "ticket-service.fullname" . }} deployed in namespace {{ .Release.Namespace }}.
+
+1. Check pod & service status:
+   kubectl get pods,svc -n {{ .Release.Namespace }} -l app.kubernetes.io/instance={{ .Release.Name }}
+
+2. Config Secret expected by this Deployment:
+   {{- if .Values.configSecret.enabled }}
+   Secret name: {{ include "ticket-service.configSecretName" . }} (key: {{ .Values.configSecret.key }} -> {{ .Values.configSecret.mountPath }}/{{ .Values.configSecret.fileName }})
+   {{- else }}
+   configSecret is disabled.
+   {{- end }}
+
+3. Access endpoint:
+{{- if .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+  {{- $host := .host | default "localhost" }}
+  {{- range .paths }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host }}{{ .path }}
+  {{- end }}
+{{- end }}
+{{- else }}
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "ticket-service.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+{{- end }}

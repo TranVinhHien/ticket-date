@@ -1,0 +1,19 @@
+# AWS EKS Ingress override for gateway (AWS Load Balancer Controller).
+
+ingress:
+  enabled: true
+  className: "alb"
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    # alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:<REGION>:<ACCOUNT_ID>:certificate/<CERT_ID>"
+    # If using ingress-nginx + cert-manager on EKS instead of ALB, switch className to "nginx".
+  hosts:
+    - host: "api.ticket-date.example.com"
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []

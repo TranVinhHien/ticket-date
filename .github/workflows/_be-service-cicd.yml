@@ -83,7 +83,7 @@ jobs:
        startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -130,3 +130,47 @@ jobs:
           tags: ${{ steps.version.outputs.tags }}
           cache-from: type=gha,scope=be-${{ inputs.service }}
           cache-to: type=gha,mode=max,scope=be-${{ inputs.service }}
+
+      - name: Update Helm image tag (main)
+        if: github.ref == 'refs/heads/main'
+        env:
+          NEW_TAG: ${{ steps.version.outputs.version }}
+          SERVICE: ${{ inputs.service }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VALUES_FILE="k8s/values/kind/${SERVICE}.yaml"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git checkout -B main origin/main
+
+            if [ ! -f "${VALUES_FILE}" ]; then
+              mkdir -p "$(dirname "${VALUES_FILE}")"
+              printf '# Auto-updated by .github/workflows/_be-service-cicd.yml on push to main.\nimage:\n  tag: "%s"\n' "${NEW_TAG}" > "${VALUES_FILE}"
+            else
+              yq -i '.image.tag = strenv(NEW_TAG)' "${VALUES_FILE}"
+            fi
+
+            if git diff --quiet -- "${VALUES_FILE}"; then
+              echo "No tag change needed for ${VALUES_FILE}."
+              exit 0
+            fi
+
+            git add "${VALUES_FILE}"
+            git commit -m "chore(k8s): bump ${SERVICE} image tag to ${NEW_TAG} [skip ci]"
+
+            if git push origin HEAD:main; then
+              echo "Updated ${VALUES_FILE} -> ${NEW_TAG}"
+              exit 0
+            fi
+
+            echo "Push failed (attempt ${attempt}/5), retrying..."
+            sleep 3
+          done
+
+          echo "ERROR: Failed to push updated Helm values after 5 attempts."
+          exit 1

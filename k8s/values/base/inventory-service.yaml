@@ -1,0 +1,22 @@
+fullnameOverride: "inventory-service"
+
+image:
+  repository: "tranvinhhien1912/ticket-date-inventory-service"
+
+service:
+  type: ClusterIP
+  port: 8080
+  grpc:
+    enabled: true
+    port: 50051
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    memory: 256Mi
+
+env:
+  - name: GOMEMLIMIT
+    value: "220MiB"

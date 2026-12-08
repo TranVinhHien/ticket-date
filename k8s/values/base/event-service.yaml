@@ -1,0 +1,22 @@
+fullnameOverride: "event-service"
+
+image:
+  repository: "tranvinhhien1912/ticket-date-event-service"
+
+service:
+  type: ClusterIP
+  port: 8080
+  grpc:
+    enabled: true
+    port: 50051
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+env:
+  - name: GOMEMLIMIT
+    value: "220MiB"

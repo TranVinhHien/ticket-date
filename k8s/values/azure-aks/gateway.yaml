@@ -1,0 +1,18 @@
+# Azure AKS Ingress override for gateway (ingress-nginx + cert-manager).
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+  hosts:
+    - host: "api.ticket-date.example.com"
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - hosts:
+        - "api.ticket-date.example.com"
+      secretName: ticket-date-tls

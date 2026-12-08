@@ -1,0 +1,37 @@
+# Template overrides for Azure AKS (reuses the exact same charts/ticket-service).
+# Mirrors production patterns from hehe/argocd-helms/main (nodeAffinity, HPA, no imagePullSecrets when ACR is attached).
+
+image:
+  # Example ACR registry:
+  # registry: "<ACR_NAME>.azurecr.io"
+  pullPolicy: IfNotPresent
+  tag: "latest"
+
+# AKS with attached ACR pulls via kubelet identity; set [{name: acr-auth}] if using a separate registry.
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  annotations: {}
+    # Azure Workload Identity (optional):
+    # azure.workload.identity/client-id: "<MANAGED_IDENTITY_CLIENT_ID>"
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+
+pdb:
+  enabled: true
+  minAvailable: 1
+
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.azure.com/mode
+              operator: In
+              values:
+                - user

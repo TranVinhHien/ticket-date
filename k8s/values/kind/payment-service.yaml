@@ -1,0 +1,3 @@
+# Auto-updated by .github/workflows/_be-service-cicd.yml on push to main.
+image:
+  tag: "main"

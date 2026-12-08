@@ -1,0 +1,139 @@
+# Default values for ticket-service.
+# This chart is cloud-agnostic and reused across KinD, self-hosted K8s, AWS EKS, and Azure AKS.
+
+replicaCount: 1
+
+image:
+  # Optional registry prefix, e.g. "123456789012.dkr.ecr.ap-southeast-1.amazonaws.com" or "myacr.azurecr.io"
+  registry: ""
+  repository: ""
+  pullPolicy: IfNotPresent
+  tag: "latest"
+
+imagePullSecrets: []
+# - name: regcred
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  automount: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+podSecurityContext: {}
+
+# Dockerfiles already run as non-root Alpine user `app` (created via `adduser -S`),
+# so do not hardcode runAsUser: 1000 here.
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 8080
+  targetPort: null
+  grpc:
+    enabled: false
+    port: 50051
+    targetPort: null
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  # - host: api.ticket-date.local
+  #   paths:
+  #     - path: /
+  #       pathType: Prefix
+  tls: []
+
+# Mount YAML config from a K8s Secret (matches smartpos-env sp-product-core-svc-v2 pattern).
+# Mounted as a directory (no subPath) so K8s keeps Secret updates synced and /app/server stays intact.
+configSecret:
+  enabled: true
+  # Defaults to "<fullname>-secret" when empty.
+  secretName: ""
+  key: "app.yaml"
+  fileName: "app.yaml"
+  mountPath: "/app/config"
+  envVarName: "CONFIG_FILE"
+  optional: false
+
+# Optional flat ENV Secret injection (kept off by default when mounting YAML configSecret).
+podEnvFromSecretRef:
+  enabled: false
+  secretName: ""
+
+env: []
+# - name: GOMEMLIMIT
+#   value: "220MiB"
+
+resources: {}
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 10
+  periodSeconds: 15
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+startupProbe: {}
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: null
+
+pdb:
+  enabled: false
+  minAvailable: 1
+  maxUnavailable: null
+
+volumes: []
+volumeMounts: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+
+# Optional CronJob runner reusing the same image and configSecret.
+cronjob:
+  enabled: false
+  timeZone: "Asia/Ho_Chi_Minh"
+  suspend: false
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 600
+  backoffLimit: 1
+  command: []
+  args: []
+  extraEnv: []
+  resources: {}
+  jobs: []
+  # - name: retry-outbox
+  #   schedule: "0 2 * * *"
+  #   extraEnv:
+  #     - name: CRON_NAME
+  #       value: retry_outbox_messages
