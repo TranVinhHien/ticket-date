@@ -19,6 +19,8 @@ on:
 
 jobs:
   cicd:
+    permissions:
+      contents: write
     uses: ./.github/workflows/_be-service-cicd.yml
     with:
       service: inventory-service

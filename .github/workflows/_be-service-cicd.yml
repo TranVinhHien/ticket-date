@@ -20,6 +20,8 @@ jobs:
   test:
     name: Test (${{ inputs.service }})
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: be/${{ inputs.service }}
@@ -56,6 +58,8 @@ jobs:
     name: Build (${{ inputs.service }})
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
